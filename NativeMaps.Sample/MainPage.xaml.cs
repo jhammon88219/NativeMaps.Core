@@ -1,20 +1,40 @@
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-
-// To learn more about WinUI, the WinUI project structure,
-// and more about our project templates, see: http://aka.ms/winui-project-info.
 
 namespace NativeMaps.Sample;
 
 /// <summary>
-/// The main content page displayed inside the application window.
-/// Add your UI logic, event handlers, and data binding here.
+/// The sample's only page: a full-window map of a local Protomaps basemap.
 /// </summary>
 public sealed partial class MainPage : Page
 {
     public MainPage()
     {
         InitializeComponent();
+    }
 
-        // TODO: Add your initialization logic here.
+    private async void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        var path = SampleMapFile.Find();
+        if (path == null)
+        {
+            ShowMessage(SampleMapFile.NotFoundMessage);
+            return;
+        }
+
+        try
+        {
+            await MapView.OpenAsync(path);
+        }
+        catch (Exception exception)
+        {
+            ShowMessage($"Could not open {path}:\n{exception.Message}");
+        }
+    }
+
+    private void ShowMessage(string message)
+    {
+        MapFileMessageTextBlock.Text = message;
+        MapFileMessageTextBlock.Visibility = Visibility.Visible;
     }
 }

@@ -1,6 +1,10 @@
+using System.Numerics;
 using System.Text.Json;
+using NativeMaps.Core.Meshes;
 using NativeMaps.Core.Mvt;
 using NativeMaps.Core.Pmtiles;
+using NativeMaps.Core.Styles;
+using NativeMaps.Core.Tessellation;
 using NativeMaps.Core.Tiles;
 
 namespace NativeMaps.Tests.RealData
@@ -93,6 +97,101 @@ namespace NativeMaps.Tests.RealData
 			}
 
 			Assert.True(decodedTiles > 0, "The archive had no tiles at its own center point.");
+		}
+
+		[RealDataFact]
+		public async Task CenterTilesBuildMeshesWhosePolygonsAreFullyCovered()
+		{
+			using var archive = await PmtilesArchive.OpenFileAsync(RealDataFactAttribute.ArchivePath!);
+			var header = archive.Header;
+			var builder = new TileMeshBuilder(ProtomapsStarterStyle.Light);
+			var geometry = new MvtGeometryBuffer();
+			int polygons = 0, mismatches = 0, meshesWithDraws = 0;
+
+			for (int z = header.MinZoom; z <= header.MaxZoom; z++)
+			{
+				var tile = TileAt(header.CenterLongitude, header.CenterLatitude, z);
+				var bytes = await archive.GetTileAsync(tile);
+				if (bytes is null)
+					continue;
+				var mvt = MvtTile.Parse(bytes);
+
+				var mesh = builder.Build(tile, mvt);
+				if (!mesh.IsEmpty)
+					meshesWithDraws++;
+				Assert.All(mesh.FillIndices.ToArray(), i => Assert.True(i < mesh.FillVertices.Length));
+				Assert.All(mesh.LineIndices.ToArray(), i => Assert.True(i < mesh.LineVertices.Length));
+
+				// For every water and earth polygon: the triangles' area must equal outer ring minus holes.
+				foreach (var layerName in new[] { "earth", "water" })
+				{
+					var layer = mvt.GetLayer(layerName);
+					if (layer == null)
+						continue;
+					foreach (var feature in layer.Features)
+					{
+						if (feature.GeometryType != MvtGeometryType.Polygon)
+							continue;
+						feature.DecodeGeometry(geometry);
+						foreach (var (points, holes) in GroupPolygons(geometry))
+						{
+							polygons++;
+							var indices = new List<uint>();
+							PolygonTriangulator.Triangulate(points, holes, indices);
+							var expected = Math.Abs(TwiceArea(points, 0, holes.Length > 0 ? holes[0] : points.Length));
+							for (var h = 0; h < holes.Length; h++)
+								expected -= Math.Abs(TwiceArea(points, holes[h], h + 1 < holes.Length ? holes[h + 1] : points.Length));
+							double actual = 0;
+							for (var i = 0; i < indices.Count; i += 3)
+								actual += Math.Abs(TwiceArea([points[(int)indices[i]], points[(int)indices[i + 1]], points[(int)indices[i + 2]]], 0, 3));
+							if (Math.Abs(actual - expected) > Math.Max(2, expected * 1e-6))
+								mismatches++;
+						}
+					}
+				}
+			}
+
+			Assert.True(meshesWithDraws > 0, "No center tile produced anything to draw.");
+			Assert.True(polygons > 0);
+			// Real map data has the odd self-touching polygon that no triangulation covers exactly; allow very few.
+			Assert.True(mismatches <= polygons / 200, $"{mismatches} of {polygons} polygons were not covered exactly.");
+		}
+
+		private static IEnumerable<(Vector2[] Points, int[] Holes)> GroupPolygons(MvtGeometryBuffer geometry)
+		{
+			var points = new List<Vector2>();
+			var holes = new List<int>();
+			for (var part = 0; part < geometry.PartCount; part++)
+			{
+				var ring = geometry.GetPart(part);
+				var area = MvtGeometryBuffer.TwiceSignedArea(ring);
+				if (area == 0 || ring.Length < 3)
+					continue;
+				if (area > 0 && points.Count > 0)
+				{
+					yield return (points.ToArray(), holes.ToArray());
+					points.Clear();
+					holes.Clear();
+				}
+				else if (area < 0)
+				{
+					if (points.Count == 0)
+						continue;
+					holes.Add(points.Count);
+				}
+				foreach (var p in geometry.GetPart(part))
+					points.Add(new Vector2(p.X, p.Y));
+			}
+			if (points.Count > 0)
+				yield return (points.ToArray(), holes.ToArray());
+		}
+
+		private static double TwiceArea(ReadOnlySpan<Vector2> points, int start, int end)
+		{
+			double sum = 0;
+			for (int i = start, j = end - 1; i < end; j = i++)
+				sum += (double)points[j].X * points[i].Y - (double)points[i].X * points[j].Y;
+			return sum;
 		}
 
 		// Web Mercator: longitude maps linearly to x; latitude goes through the Mercator projection to y.

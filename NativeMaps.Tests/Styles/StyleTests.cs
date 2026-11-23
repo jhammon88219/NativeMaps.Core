@@ -179,20 +179,13 @@ namespace NativeMaps.Tests.Styles
 		}
 
 		[Fact]
-		public void TheStarterStyleReadsFromTheSourceItIsGiven()
+		public void ACasingIsAsWideAsItsGapPlusBothEdges()
 		{
-			Assert.All(ProtomapsStarterStyle.Light.Layers.OfType<SourceStyleLayer>(), l => Assert.Equal(ProtomapsStarterStyle.SourceName, l.Source));
-			Assert.All(ProtomapsStarterStyle.Create("osm").Layers.OfType<SourceStyleLayer>(), l => Assert.Equal("osm", l.Source));
-		}
+			var casing = new LineStyleLayer("c", "s", "roads", ColorRgba.FromHex("#000"), 1.5) { GapWidth = 10 };
+			var plain = new LineStyleLayer("p", "s", "roads", ColorRgba.FromHex("#000"), 1.5);
 
-		[Fact]
-		public void TheStarterStyleStartsWithABackgroundAndDrawsLandBeforeRoads()
-		{
-			var ids = ProtomapsStarterStyle.Light.Layers.Select(l => l.Id).ToList();
-
-			Assert.IsType<BackgroundStyleLayer>(ProtomapsStarterStyle.Light.Layers[0]);
-			Assert.True(ids.IndexOf("earth") < ids.IndexOf("water"));
-			Assert.True(ids.IndexOf("water") < ids.IndexOf("roads_highway"));
+			Assert.Equal(13, casing.OuterWidthAt(12));
+			Assert.Equal(1.5, plain.OuterWidthAt(12));
 		}
 	}
 }

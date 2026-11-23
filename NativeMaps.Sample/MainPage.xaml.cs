@@ -1,7 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using NativeMaps.Core.Pmtiles;
-using NativeMaps.Core.Styles;
+using NativeMaps.Core.Themes.Protomaps;
 
 namespace NativeMaps.Sample;
 
@@ -37,8 +37,8 @@ public sealed partial class MainPage : Page
             return;
         }
 
-        // The starter style reads from a source with this name; the camera starts where the file says its map is centred.
-        MapView.AddSource(ProtomapsStarterStyle.SourceName, _archive);
+        // The Protomaps themes read from a source with this name; the camera starts where the file says its map is centred.
+        MapView.AddSource(ProtomapsTheme.SourceName, _archive);
         var header = _archive.Header;
         MapView.CenterLatitude = header.CenterLatitude;
         MapView.CenterLongitude = header.CenterLongitude;

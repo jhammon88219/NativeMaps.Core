@@ -32,8 +32,14 @@ namespace NativeMaps.Core.Styles.StyleLayers
 		/// </summary>
 		public string? SortKey { get; init; }
 
-		/// <summary>Space kept clear around the label, in pixels, so neighbouring labels do not touch.</summary>
-		public double Padding { get; init; } = 2;
+		/// <summary>
+		/// The property ranking a feature that lacks <see cref="SortKey"/>. Protomaps places, for example, rank by
+		/// "sort_key" where the tiles have one and by "min_zoom" otherwise. Null for none.
+		/// </summary>
+		public string? SortKeyFallback { get; init; }
+
+		/// <summary>Space kept clear around the label, in pixels, so neighbouring labels do not touch. It may change with zoom.</summary>
+		public ZoomValue Padding { get; init; } = 2;
 
 		/// <summary>Points (the default) or along lines.</summary>
 		public SymbolPlacement Placement { get; init; } = SymbolPlacement.Point;

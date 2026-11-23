@@ -24,6 +24,15 @@ CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION W
 SOFTWARE.
 ```
 
+## Protomaps basemap style (map themes)
+
+The layers, filters, zoom stops and colours in `NativeMaps.Core/Themes/Protomaps/` are a C# port of the Protomaps
+basemap style from [protomaps/basemaps](https://github.com/protomaps/basemaps), by Protomaps LLC, used under the BSD
+3-Clause License. The full licence text, with its copyright line, is the `LICENSE` file in that repository.
+
+The map data these themes draw is from OpenStreetMap, © OpenStreetMap contributors, under the Open Database License;
+apps showing it should credit OpenStreetMap on the map.
+
 ## Noto Sans (label fonts)
 
 `NativeMaps.WinUI/Fonts/NotoSans-Regular.ttf`, `NotoSans-Medium.ttf` and `NotoSans-Italic.ttf` are from the

@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using NativeMaps.Core.Cameras;
 using NativeMaps.Core.Styles;
+using NativeMaps.Core.Themes.Protomaps;
 
 namespace NativeMaps.WinUI
 {
@@ -21,7 +22,7 @@ namespace NativeMaps.WinUI
 		public static readonly DependencyProperty PitchProperty = RegisterCameraProperty(nameof(Pitch));
 
 		public static readonly DependencyProperty MapStyleProperty = DependencyProperty.Register(
-			nameof(MapStyle), typeof(MapStyle), typeof(MapView), new PropertyMetadata(ProtomapsStarterStyle.Light, OnMapStyleChanged));
+			nameof(MapStyle), typeof(MapStyle), typeof(MapView), new PropertyMetadata(ProtomapsTheme.Light, OnMapStyleChanged));
 
 		/// <summary>The latitude at the middle of the view, in degrees north.</summary>
 		public double CenterLatitude

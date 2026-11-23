@@ -6,6 +6,7 @@ using NativeMaps.Core.Mvt;
 using NativeMaps.Core.Pmtiles;
 using NativeMaps.Core.Styles;
 using NativeMaps.Core.Tessellation;
+using NativeMaps.Core.Themes.Protomaps;
 using NativeMaps.Core.Tiles;
 
 namespace NativeMaps.Tests.RealData
@@ -97,7 +98,7 @@ namespace NativeMaps.Tests.RealData
 		public async Task CityTilesBuildMeshesWhosePolygonsAreFullyCovered()
 		{
 			using var archive = await PmtilesArchive.OpenFileAsync(RealDataFactAttribute.ArchivePath!);
-			var builder = new TileMeshBuilder(ProtomapsStarterStyle.Light, ProtomapsStarterStyle.SourceName);
+			var builder = new TileMeshBuilder(ProtomapsTheme.Light, ProtomapsTheme.SourceName);
 			var geometry = new MvtGeometryBuffer();
 			int polygons = 0, mismatches = 0, meshesWithDraws = 0;
 
@@ -150,7 +151,7 @@ namespace NativeMaps.Tests.RealData
 		public async Task CityTilesCarryPlaceLabels()
 		{
 			using var archive = await PmtilesArchive.OpenFileAsync(RealDataFactAttribute.ArchivePath!);
-			var builder = new TileMeshBuilder(ProtomapsStarterStyle.Light, ProtomapsStarterStyle.SourceName);
+			var builder = new TileMeshBuilder(ProtomapsTheme.Light, ProtomapsTheme.SourceName);
 			var labels = new List<string>();
 
 			foreach (var (tile, bytes) in await CityPath(archive))
@@ -161,7 +162,7 @@ namespace NativeMaps.Tests.RealData
 				foreach (var label in mesh.Labels)
 				{
 					Assert.False(string.IsNullOrWhiteSpace(label.Text));
-					var layer = ProtomapsStarterStyle.Light.Layers[label.StyleLayerIndex];
+					var layer = ProtomapsTheme.Light.Layers[label.StyleLayerIndex];
 					Assert.IsType<NativeMaps.Core.Styles.StyleLayers.SymbolStyleLayer>(layer);
 					labels.Add(label.Text);
 				}
@@ -174,7 +175,7 @@ namespace NativeMaps.Tests.RealData
 		public async Task CityTilesCarryRoadNames()
 		{
 			using var archive = await PmtilesArchive.OpenFileAsync(RealDataFactAttribute.ArchivePath!);
-			var builder = new TileMeshBuilder(ProtomapsStarterStyle.Light, ProtomapsStarterStyle.SourceName);
+			var builder = new TileMeshBuilder(ProtomapsTheme.Light, ProtomapsTheme.SourceName);
 			var names = new List<string>();
 
 			foreach (var (tile, bytes) in await CityPath(archive))
@@ -243,9 +244,9 @@ namespace NativeMaps.Tests.RealData
 			{
 				var bytes = await archive.GetTileAsync(visible.Tile);
 				if (bytes != null)
-					tiles.Add((visible, new TileMeshBuilder(ProtomapsStarterStyle.Light, ProtomapsStarterStyle.SourceName).Build(visible.Tile, MvtTile.Parse(bytes))));
+					tiles.Add((visible, new TileMeshBuilder(ProtomapsTheme.Light, ProtomapsTheme.SourceName).Build(visible.Tile, MvtTile.Parse(bytes))));
 			}
-			var placed = new NativeMaps.Core.Labels.LabelPlacer(new NativeMaps.Tests.Fixtures.FakeTextEngine()).Place(camera, ProtomapsStarterStyle.Light, tiles);
+			var placed = new NativeMaps.Core.Labels.LabelPlacer(new NativeMaps.Tests.Fixtures.FakeTextEngine()).Place(camera, ProtomapsTheme.Light, tiles);
 
 			var roadNames = placed.Where(l => l.LineGlyphs != null).ToList();
 			Assert.NotEmpty(roadNames);

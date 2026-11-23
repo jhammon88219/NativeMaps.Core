@@ -146,6 +146,8 @@ namespace NativeMaps.Core.Meshes
 				text = text.ToUpperInvariant();
 			if (symbol.SortKey != null && feature.TryGetProperty(symbol.SortKey, out var rank))
 				rank.TryGetDouble(out sortKey);
+			else if (symbol.SortKeyFallback != null && feature.TryGetProperty(symbol.SortKeyFallback, out var fallbackRank))
+				fallbackRank.TryGetDouble(out sortKey);
 			return true;
 		}
 

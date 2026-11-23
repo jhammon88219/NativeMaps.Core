@@ -112,7 +112,7 @@ namespace NativeMaps.Core.Labels
 		{
 			var width = camera.ViewportWidth;
 			var height = camera.ViewportHeight;
-			var margin = symbol.Padding + symbol.HaloWidth;
+			var margin = symbol.Padding.Evaluate(camera.Zoom) + symbol.HaloWidth;
 
 			foreach (var (visible, mesh) in tiles)
 			{
@@ -169,7 +169,7 @@ namespace NativeMaps.Core.Labels
 
 						// The same spot on the on-screen path: same segment, same fraction along it.
 						var screenAnchor = _screenDistances[segment] + fraction * (_screenDistances[segment + 1] - _screenDistances[segment]);
-						var layout = LayOutAlongPath(shaped, size, screenAnchor, symbol);
+						var layout = LayOutAlongPath(shaped, size, screenAnchor, symbol, camera.Zoom);
 						if (layout == null)
 							continue;
 
@@ -186,7 +186,7 @@ namespace NativeMaps.Core.Labels
 
 		// Places each letter along the on-screen path, centred on the anchor. Null if the text runs off either end of the
 		// path, off the screen entirely, or over a bend sharper than the layer allows.
-		private (PlacedGlyph[] Glyphs, ScreenBox[] Boxes)? LayOutAlongPath(ShapedText shaped, double size, float anchor, SymbolStyleLayer symbol)
+		private (PlacedGlyph[] Glyphs, ScreenBox[] Boxes)? LayOutAlongPath(ShapedText shaped, double size, float anchor, SymbolStyleLayer symbol, double zoom)
 		{
 			var textWidth = (float)(shaped.Width * size);
 			var start = anchor - textWidth / 2;
@@ -200,7 +200,7 @@ namespace NativeMaps.Core.Labels
 			var halfHeight = (shaped.Ascent + shaped.Descent) * size / 2;
 			// The baseline sits below the line by enough to centre the text's height on it.
 			var baselineShift = (float)((shaped.Ascent - shaped.Descent) / 2 * size);
-			var margin = symbol.Padding + symbol.HaloWidth;
+			var margin = symbol.Padding.Evaluate(zoom) + symbol.HaloWidth;
 
 			var glyphs = new PlacedGlyph[shaped.Glyphs.Count];
 			var boxes = new ScreenBox[shaped.Glyphs.Count];

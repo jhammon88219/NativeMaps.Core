@@ -466,7 +466,7 @@ namespace NativeMaps.WinUI.Rendering
 					case LineStyleLayer line:
 						kind = TileMeshDrawKind.Line;
 						constants.Color = ToVector(line.Color, line.Opacity.Evaluate(zoom));
-						constants.HalfWidth = (float)(line.Width.Evaluate(zoom) / 2);
+						constants.HalfWidth = (float)(line.OuterWidthAt(zoom) / 2);
 						_context.VSSetShader(_lineShader);
 						_context.IASetInputLayout(_lineLayout);
 						break;

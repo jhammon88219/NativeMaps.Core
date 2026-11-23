@@ -5,22 +5,49 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:local="using:NativeMaps.Sample"
+    xmlns:mapSettings="using:NativeMaps.Sample.MapSettings"
     xmlns:maps="using:NativeMaps.WinUI"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
     Loaded="OnLoaded">
 
-    <Grid>
-        <maps:MapView x:Name="MapView" />
+    <!-- The map fills the page; the map settings pane slides over it from the right. -->
+    <SplitView
+        x:Name="MapSettingsSplitView"
+        DisplayMode="Overlay"
+        OpenPaneLength="340"
+        PaneBackground="{ThemeResource LayerOnMicaBaseAltFillColorDefaultBrush}"
+        PanePlacement="Right">
+        <SplitView.Pane>
+            <mapSettings:MapSettingsPane x:Name="MapSettingsPane" CloseRequested="OnMapSettingsCloseRequested" />
+        </SplitView.Pane>
 
-        <!-- Shown instead of a map when no .pmtiles file could be found or opened. -->
-        <TextBlock
-            x:Name="MapFileMessageTextBlock"
-            Margin="24"
-            HorizontalAlignment="Center"
-            VerticalAlignment="Center"
-            TextAlignment="Center"
-            TextWrapping="Wrap"
-            Visibility="Collapsed" />
-    </Grid>
+        <Grid>
+            <maps:MapView x:Name="MapView" MapStyle="{x:Bind MapSettingsPane.SelectedThemeOption.Style, Mode=OneWay}" />
+
+            <!-- Shown instead of a map when no .pmtiles file could be found or opened. -->
+            <TextBlock
+                x:Name="MapFileMessageTextBlock"
+                Margin="24"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                TextAlignment="Center"
+                TextWrapping="Wrap"
+                Visibility="Collapsed" />
+
+            <Button
+                x:Name="MapSettingsButton"
+                Width="44"
+                Height="44"
+                Margin="16"
+                Padding="0"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Top"
+                AutomationProperties.Name="Map settings"
+                Click="OnMapSettingsClick"
+                ToolTipService.ToolTip="Map settings">
+                <FontIcon FontSize="18" Glyph="&#xE81E;" />
+            </Button>
+        </Grid>
+    </SplitView>
 </Page>

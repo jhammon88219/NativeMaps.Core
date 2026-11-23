@@ -6,7 +6,8 @@ using NativeMaps.Core.Themes.Protomaps;
 namespace NativeMaps.Sample;
 
 /// <summary>
-/// The sample's only page: a full-window map of a local Protomaps basemap.
+/// The sample's only page: a full-window map of a local Protomaps basemap, with a map settings pane (the theme list)
+/// that slides in from the right.
 /// </summary>
 public sealed partial class MainPage : Page
 {
@@ -44,6 +45,10 @@ public sealed partial class MainPage : Page
         MapView.CenterLongitude = header.CenterLongitude;
         MapView.Zoom = header.CenterZoom;
     }
+
+    private void OnMapSettingsClick(object sender, RoutedEventArgs e) => MapSettingsSplitView.IsPaneOpen = true;
+
+    private void OnMapSettingsCloseRequested(object? sender, EventArgs e) => MapSettingsSplitView.IsPaneOpen = false;
 
     private void ShowMessage(string message)
     {

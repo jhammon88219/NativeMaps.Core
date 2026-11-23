@@ -10,18 +10,23 @@
     Unloaded="OnUnloaded">
 
     <!--
-        The map is drawn by Direct3D into this panel's swap chain (see Rendering/MapRenderer).
-        The transparent background makes the whole panel catch pointer input for pan and zoom.
+        The grid takes pointer input for pan and zoom: its transparent background makes its whole area hit-testable.
+        (A SwapChainPanel does not allow a Background of its own.)
     -->
-    <SwapChainPanel
-        x:Name="MapSwapChainPanel"
+    <Grid
+        x:Name="MapInputGrid"
         Background="Transparent"
-        SizeChanged="OnPanelSizeChanged"
-        CompositionScaleChanged="OnPanelCompositionScaleChanged"
         PointerPressed="OnPointerPressed"
         PointerMoved="OnPointerMoved"
         PointerReleased="OnPointerReleased"
         PointerCanceled="OnPointerReleased"
         PointerCaptureLost="OnPointerReleased"
-        PointerWheelChanged="OnPointerWheelChanged" />
+        PointerWheelChanged="OnPointerWheelChanged">
+
+        <!-- The map is drawn by Direct3D into this panel's swap chain (see Rendering/MapRenderer). -->
+        <SwapChainPanel
+            x:Name="MapSwapChainPanel"
+            SizeChanged="OnPanelSizeChanged"
+            CompositionScaleChanged="OnPanelCompositionScaleChanged" />
+    </Grid>
 </UserControl>

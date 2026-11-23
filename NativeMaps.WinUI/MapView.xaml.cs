@@ -177,7 +177,7 @@ namespace NativeMaps.WinUI
 		{
 			if (!e.GetCurrentPoint(MapSwapChainPanel).Properties.IsLeftButtonPressed && e.Pointer.PointerDeviceType == PointerDeviceType.Mouse)
 				return;
-			if (MapSwapChainPanel.CapturePointer(e.Pointer))
+			if (MapInputGrid.CapturePointer(e.Pointer))
 			{
 				_dragFrom = e.GetCurrentPoint(MapSwapChainPanel).Position;
 				e.Handled = true;
@@ -200,7 +200,7 @@ namespace NativeMaps.WinUI
 			if (_dragFrom == null)
 				return;
 			_dragFrom = null;
-			MapSwapChainPanel.ReleasePointerCapture(e.Pointer);
+			MapInputGrid.ReleasePointerCapture(e.Pointer);
 			e.Handled = true;
 		}
 

@@ -161,6 +161,25 @@ namespace NativeMaps.Core.Cameras
 				? world
 				: throw new InvalidOperationException("That point of the view looks above the horizon.");
 
+		/// <summary>
+		/// Where a world position lands on screen, or false if it is behind the camera (possible in a tilted view for
+		/// ground below and behind the bottom edge). X is not wrapped.
+		/// </summary>
+		public bool TryWorldToScreen(WorldPoint point, out double screenX, out double screenY)
+		{
+			var worldSize = WorldSize;
+			var (right, down, depth) = ToView((point.X - _center.X) * worldSize, (point.Y - _center.Y) * worldSize);
+			var d = CameraDistance;
+			if (depth <= d * 0.01)
+			{
+				screenX = screenY = 0;
+				return false;
+			}
+			screenX = ViewportWidth / 2 + right * d / depth;
+			screenY = ViewportHeight / 2 + down * d / depth;
+			return true;
+		}
+
 		/// <summary>Where a world position lands on screen. X is not wrapped: pass X + 1 to place the next world copy east.</summary>
 		public (double X, double Y) WorldToScreen(WorldPoint point)
 		{

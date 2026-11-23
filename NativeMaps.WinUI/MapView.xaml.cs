@@ -8,8 +8,10 @@ using NativeMaps.Core.Cameras;
 using NativeMaps.Core.Meshes;
 using NativeMaps.Core.Pmtiles;
 using NativeMaps.Core.Styles;
+using NativeMaps.Core.Text;
 using NativeMaps.Core.Tiles;
 using NativeMaps.WinUI.Rendering;
+using NativeMaps.WinUI.Text;
 using Vortice.DXGI;
 using ISwapChainPanelNative = Vortice.WinUI.ISwapChainPanelNative;
 
@@ -35,6 +37,8 @@ namespace NativeMaps.WinUI
 		private const double PitchPerPixel = 0.5;
 
 		private readonly SmoothZoom _smoothZoom = new();
+		private readonly DirectWriteTextEngine _textEngine = new();
+		private readonly GlyphAtlas _glyphAtlas = new();
 		private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
 		private MapRenderer? _renderer;
 		private PmtilesArchive? _archive;
@@ -128,7 +132,7 @@ namespace NativeMaps.WinUI
 
 		private void CreateRenderer()
 		{
-			_renderer = new MapRenderer();
+			_renderer = new MapRenderer(_textEngine, _glyphAtlas);
 			var (width, height) = PixelSize();
 			var swapChain = _renderer.GetSwapChain(width, height);
 			_renderer.Resize(width, height, MapSwapChainPanel.CompositionScaleX, MapSwapChainPanel.CompositionScaleY);

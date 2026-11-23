@@ -157,6 +157,33 @@ namespace NativeMaps.Tests.RealData
 			Assert.True(mismatches <= polygons / 200, $"{mismatches} of {polygons} polygons were not covered exactly.");
 		}
 
+		[RealDataFact]
+		public async Task CenterTilesCarryPlaceLabels()
+		{
+			using var archive = await PmtilesArchive.OpenFileAsync(RealDataFactAttribute.ArchivePath!);
+			var header = archive.Header;
+			var builder = new TileMeshBuilder(ProtomapsStarterStyle.Light);
+			var labels = new List<string>();
+
+			for (var z = Math.Max(4, (int)header.MinZoom); z <= Math.Min(10, (int)header.MaxZoom); z++)
+			{
+				var tile = TileAt(header.CenterLongitude, header.CenterLatitude, z);
+				var bytes = await archive.GetTileAsync(tile);
+				if (bytes is null)
+					continue;
+				var mesh = builder.Build(tile, MvtTile.Parse(bytes));
+				foreach (var label in mesh.Labels)
+				{
+					Assert.False(string.IsNullOrWhiteSpace(label.Text));
+					var layer = ProtomapsStarterStyle.Light.Layers[label.StyleLayerIndex];
+					Assert.IsType<NativeMaps.Core.Styles.StyleLayers.SymbolStyleLayer>(layer);
+					labels.Add(label.Text);
+				}
+			}
+
+			Assert.NotEmpty(labels);
+		}
+
 		private static IEnumerable<(Vector2[] Points, int[] Holes)> GroupPolygons(MvtGeometryBuffer geometry)
 		{
 			var points = new List<Vector2>();

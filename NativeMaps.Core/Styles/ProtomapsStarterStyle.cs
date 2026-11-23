@@ -5,8 +5,8 @@ using static NativeMaps.Core.Styles.FeatureFilter;
 namespace NativeMaps.Core.Styles
 {
 	/// <summary>
-	/// A small light style for the Protomaps basemap schema, enough to see land, water, parks, the main roads and
-	/// borders while the renderer is built. Colours and road widths follow Anvil's light theme. Anvil's full themes are
+	/// A small light style for the Protomaps basemap schema, enough to see land, water, parks, the main roads, borders
+	/// and place names while the renderer is built. Colours and road widths follow Anvil's light theme. Anvil's full themes are
 	/// rebuilt later (roadmap step 6).
 	/// </summary>
 	public static class ProtomapsStarterStyle
@@ -67,6 +67,44 @@ namespace NativeMaps.Core.Styles
 			new LineStyleLayer("boundaries", "boundaries", Border, 0.4)
 			{
 				Filter = Compare("kind_detail", Comparison.Greater, 2),
+			},
+
+			// Place labels. The last layer wins collisions, so the most important kinds come last.
+			new SymbolStyleLayer("places_subplace", "places", "name", ZoomValue.Linear((11, 10), (16, 13)), ColorRgba.FromHex("#8f8f8f"))
+			{
+				Filter = IsAnyOf("kind", "neighbourhood", "macrohood"),
+				HaloColor = ColorRgba.FromHex("#e0e0e0"),
+				HaloWidth = 1,
+				Uppercase = true,
+				SortKey = "min_zoom",
+				MinZoom = 11,
+			},
+
+			new SymbolStyleLayer("places_locality", "places", "name", ZoomValue.Linear((4, 10), (8, 12), (12, 15), (16, 18)), ColorRgba.FromHex("#5c5c5c"))
+			{
+				Filter = Is("kind", "locality"),
+				HaloColor = ColorRgba.FromHex("#e0e0e0"),
+				HaloWidth = 1,
+				SortKey = "min_zoom",
+			},
+
+			new SymbolStyleLayer("places_region", "places", "name", ZoomValue.Linear((3, 11), (7, 16)), ColorRgba.FromHex("#b3b3b3"))
+			{
+				Filter = Is("kind", "region"),
+				HaloColor = ColorRgba.FromHex("#e0e0e0"),
+				HaloWidth = 1,
+				Uppercase = true,
+				SortKey = "min_zoom",
+			},
+
+			new SymbolStyleLayer("places_country", "places", "name", ZoomValue.Linear((2, 11), (6, 14), (8, 18)), ColorRgba.FromHex("#a3a3a3"))
+			{
+				Filter = Is("kind", "country"),
+				Font = LabelFont.Medium,
+				HaloColor = ColorRgba.FromHex("#e2dfda"),
+				HaloWidth = 1,
+				Uppercase = true,
+				SortKey = "min_zoom",
 			},
 		]);
 	}

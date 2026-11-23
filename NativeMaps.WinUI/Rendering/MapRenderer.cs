@@ -1,9 +1,11 @@
 using System.Numerics;
 using System.Reflection;
 using NativeMaps.Core.Cameras;
+using NativeMaps.Core.Labels;
 using NativeMaps.Core.Meshes;
 using NativeMaps.Core.Styles;
 using NativeMaps.Core.Styles.StyleLayers;
+using NativeMaps.Core.Text;
 using NativeMaps.Core.Tiles;
 using Vortice.D3DCompiler;
 using Vortice.Direct3D;
@@ -66,6 +68,11 @@ namespace NativeMaps.WinUI.Rendering
 		private readonly Dictionary<TileCoord, GpuTile> _gpuTiles = new();
 		private readonly List<FrameTile> _frameTiles = new();
 		private readonly HashSet<VisibleTile> _frameTileSet = new();
+		private readonly List<(VisibleTile, TileMesh)> _labelTiles = new();
+		private readonly ITextEngine _textEngine;
+		private readonly GlyphAtlas _glyphAtlas;
+		private readonly LabelPlacer _labelPlacer;
+		private readonly TextRenderer _textRenderer;
 
 		private IDXGISwapChain1? _swapChain;
 		private ID3D11Texture2D? _target;
@@ -76,9 +83,15 @@ namespace NativeMaps.WinUI.Rendering
 		private int _pixelHeight;
 		private long _frame;
 
-		public MapRenderer()
+		/// <param name="textEngine">Shapes and draws label glyphs.</param>
+		/// <param name="glyphAtlas">The label glyphs' distance fields; kept by the caller so it outlives a GPU reset.</param>
+		public MapRenderer(ITextEngine textEngine, GlyphAtlas glyphAtlas)
 		{
+			_textEngine = textEngine;
+			_glyphAtlas = glyphAtlas;
+			_labelPlacer = new LabelPlacer(textEngine);
 			(_device, _context) = CreateDevice();
+			_textRenderer = new TextRenderer(_device, glyphAtlas);
 
 			var source = ReadShaderSource();
 			var fillCode = Compiler.Compile(source, "FillVS", "Map.hlsl", "vs_5_0");
@@ -197,6 +210,7 @@ namespace NativeMaps.WinUI.Rendering
 				SetCommonState();
 				ClaimTileSquares(camera);
 				DrawLayers(camera, style);
+				DrawLabels(camera, style);
 				TrimGpuTiles();
 			}
 
@@ -217,6 +231,7 @@ namespace NativeMaps.WinUI.Rendering
 			foreach (var tile in _gpuTiles.Values)
 				tile.Dispose();
 			_gpuTiles.Clear();
+			_textRenderer.Dispose();
 			DisposeTargets();
 			_swapChain?.Dispose();
 			_rasterizer.Dispose();
@@ -468,6 +483,17 @@ namespace NativeMaps.WinUI.Rendering
 					_context.DrawIndexed((uint)draw.IndexCount, (uint)draw.IndexStart, 0);
 				}
 			}
+		}
+
+		// Labels go on top of every layer. Placement uses this frame's tiles, stand-ins included, so names show while
+		// finer tiles load; each label is taken only from the tile that owns its point, so none appears twice.
+		private void DrawLabels(MapCamera camera, MapStyle style)
+		{
+			_labelTiles.Clear();
+			foreach (var frameTile in _frameTiles)
+				_labelTiles.Add((frameTile.Visible, frameTile.Gpu.Mesh));
+			var labels = _labelPlacer.Place(camera, style, _labelTiles);
+			_textRenderer.Draw(_context, labels, _glyphAtlas, _textEngine, camera.ViewportWidth, camera.ViewportHeight, _pixelWidth / camera.ViewportWidth);
 		}
 
 		private static bool TryFindDraw(TileMesh mesh, int styleIndex, out TileMeshDraw draw)

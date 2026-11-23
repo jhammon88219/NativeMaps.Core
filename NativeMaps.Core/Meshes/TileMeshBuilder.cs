@@ -41,11 +41,19 @@ namespace NativeMaps.Core.Meshes
 			var lineVertices = new List<LineVertex>();
 			var lineIndices = new List<uint>();
 			var draws = new List<TileMeshDraw>();
+			var labels = new List<TileLabel>();
 
 			for (var styleIndex = 0; styleIndex < _style.Layers.Count; styleIndex++)
 			{
 				switch (_style.Layers[styleIndex])
 				{
+					case SymbolStyleLayer symbol:
+					{
+						var layer = vectorTile.GetLayer(symbol.SourceLayer);
+						if (layer != null)
+							AddLabels(layer, symbol, styleIndex, labels);
+						break;
+					}
 					case FillStyleLayer fill:
 					{
 						var layer = vectorTile.GetLayer(fill.SourceLayer);
@@ -71,7 +79,33 @@ namespace NativeMaps.Core.Meshes
 				}
 			}
 
-			return new TileMesh(tile, fillVertices.ToArray(), fillIndices.ToArray(), lineVertices.ToArray(), lineIndices.ToArray(), draws.ToArray());
+			return new TileMesh(tile, fillVertices.ToArray(), fillIndices.ToArray(), lineVertices.ToArray(), lineIndices.ToArray(), draws.ToArray(), labels.ToArray());
+		}
+
+		// Point labels: one per point of each matching point feature that has the text property.
+		private void AddLabels(MvtLayer layer, SymbolStyleLayer symbol, int styleIndex, List<TileLabel> labels)
+		{
+			var scale = (float)TileMesh.Extent / layer.Extent;
+			foreach (var feature in layer.Features)
+			{
+				if (feature.GeometryType != MvtGeometryType.Point || (symbol.Filter != null && !symbol.Filter.Matches(feature)))
+					continue;
+				if (!feature.TryGetProperty(symbol.TextField, out var value))
+					continue;
+				var text = value.ToString().Trim();
+				if (text.Length == 0)
+					continue;
+				if (symbol.Uppercase)
+					text = text.ToUpperInvariant();
+
+				double sortKey = 0;
+				if (symbol.SortKey != null && feature.TryGetProperty(symbol.SortKey, out var rank))
+					rank.TryGetDouble(out sortKey);
+
+				feature.DecodeGeometry(_geometry);
+				foreach (var point in _geometry.Points)
+					labels.Add(new TileLabel(styleIndex, text, new Vector2(point.X * scale, point.Y * scale), sortKey));
+			}
 		}
 
 		private void AddFills(MvtLayer layer, FeatureFilter? filter, List<Vector2> vertices, List<uint> indices)

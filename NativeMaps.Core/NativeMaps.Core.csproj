@@ -6,4 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Lets the tests reach the decoders' internal helpers (the protobuf reader, decompression). -->
+    <InternalsVisibleTo Include="NativeMaps.Tests" />
+  </ItemGroup>
+
 </Project>

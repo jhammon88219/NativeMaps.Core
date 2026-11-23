@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "NativeMaps.Sample (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "NativeMaps.Sample (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

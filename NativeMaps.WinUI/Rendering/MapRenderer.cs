@@ -17,18 +17,35 @@ namespace NativeMaps.WinUI.Rendering
 	/// Draws the map with Direct3D 11 into a swap chain that a XAML SwapChainPanel shows.
 	/// </summary>
 	/// <remarks>
+	/// <para>
 	/// Each frame: clear to the background colour, then for every style layer in order, draw that layer's part of every
-	/// visible tile. Going layer by layer (not tile by tile) keeps a road in one tile above the water in the next.
-	/// Each tile is clipped to its own square with a scissor rectangle, because tiles carry a little geometry past
-	/// their edges, and overlapping see-through fills would otherwise show darker seams.
+	/// tile. Going layer by layer (not tile by tile) keeps a road in one tile above the water in the next.
+	/// </para>
+	/// <para>
+	/// Tiles carry a little geometry past their edges, and a tile still loading is stood in for by its parent (drawn
+	/// larger) or its children, so drawn tiles can overlap. Each tile is therefore clipped to the part of the screen it
+	/// owns using the stencil buffer, a per-pixel number the GPU can test before drawing: first every tile's square is
+	/// drawn into the stencil, numbered so that finer tiles win where they overlap coarser ones; then each tile's
+	/// drawing only lands where the stencil holds its own number. This works at any rotation and tilt, where a simple
+	/// clipping rectangle cannot.
+	/// </para>
+	/// <para>
 	/// Edges are smoothed with 4x multisampling: the frame is drawn into a multisampled texture and then "resolved"
 	/// (averaged) into the swap chain, because flip-model swap chains cannot be multisampled themselves.
 	/// Everything here must run on one thread, the UI thread.
+	/// </para>
 	/// </remarks>
 	internal sealed class MapRenderer : IDisposable
 	{
 		private const Format BackBufferFormat = Format.B8G8R8A8_UNorm;
+		private const Format StencilFormat = Format.D24_UNorm_S8_UInt;
 		private const int MaxGpuTiles = 384;
+
+		// The stencil holds 8 bits, so at most 255 tiles can each own their pixels in one frame.
+		private const int MaxFrameTiles = 255;
+
+		// How many zoom levels up to look for a loaded parent to show while a tile loads.
+		private const int MaxFallbackLevels = 5;
 
 		private readonly ID3D11Device _device;
 		private readonly ID3D11DeviceContext _context;
@@ -38,15 +55,23 @@ namespace NativeMaps.WinUI.Rendering
 		private readonly ID3D11InputLayout _fillLayout;
 		private readonly ID3D11InputLayout _lineLayout;
 		private readonly ID3D11Buffer _constants;
+		private readonly ID3D11Buffer _squareVertices;
+		private readonly ID3D11Buffer _squareIndices;
 		private readonly ID3D11BlendState _blend;
+		private readonly ID3D11BlendState _noColor;
+		private readonly ID3D11DepthStencilState _claimSquare;
+		private readonly ID3D11DepthStencilState _insideSquare;
 		private readonly ID3D11RasterizerState _rasterizer;
 		private readonly int _sampleCount;
 		private readonly Dictionary<TileCoord, GpuTile> _gpuTiles = new();
-		private readonly List<(VisibleTile Visible, GpuTile Gpu)> _frameTiles = new();
+		private readonly List<FrameTile> _frameTiles = new();
+		private readonly HashSet<VisibleTile> _frameTileSet = new();
 
 		private IDXGISwapChain1? _swapChain;
 		private ID3D11Texture2D? _target;
 		private ID3D11RenderTargetView? _targetView;
+		private ID3D11Texture2D? _stencil;
+		private ID3D11DepthStencilView? _stencilView;
 		private int _pixelWidth;
 		private int _pixelHeight;
 		private long _frame;
@@ -76,17 +101,31 @@ namespace NativeMaps.WinUI.Rendering
 			_constants = _device.CreateBuffer(new BufferDescription(
 				(uint)System.Runtime.CompilerServices.Unsafe.SizeOf<DrawConstants>(), BindFlags.ConstantBuffer));
 
+			// A whole tile's square, for claiming its pixels in the stencil.
+			const float extent = TileMesh.Extent;
+			Vector2[] square = [new(0, 0), new(extent, 0), new(extent, extent), new(0, extent)];
+			uint[] squareIndices = [0, 1, 2, 0, 2, 3];
+			_squareVertices = _device.CreateBuffer(square, BindFlags.VertexBuffer);
+			_squareIndices = _device.CreateBuffer(squareIndices, BindFlags.IndexBuffer);
+
 			// Premultiplied alpha: the pixel shader outputs colour already multiplied by alpha.
-			var blend = new BlendDescription(Blend.One, Blend.InverseSourceAlpha);
-			_blend = _device.CreateBlendState(blend);
+			_blend = _device.CreateBlendState(new BlendDescription(Blend.One, Blend.InverseSourceAlpha));
+			var noColor = new BlendDescription(Blend.One, Blend.Zero);
+			noColor.RenderTarget[0].RenderTargetWriteMask = ColorWriteEnable.None;
+			_noColor = _device.CreateBlendState(noColor);
+
+			// Claiming: write the tile's number wherever it is higher than what is there (finer tiles have higher numbers).
+			_claimSquare = _device.CreateDepthStencilState(StencilState(ComparisonFunction.Greater, StencilOperation.Replace));
+			// Drawing: only where the stencil holds this tile's own number.
+			_insideSquare = _device.CreateDepthStencilState(StencilState(ComparisonFunction.Equal, StencilOperation.Keep));
 
 			_rasterizer = _device.CreateRasterizerState(new RasterizerDescription(CullMode.None, FillMode.Solid)
 			{
-				ScissorEnable = true,
 				MultisampleEnable = true,
 			});
 
-			_sampleCount = _device.CheckMultisampleQualityLevels(BackBufferFormat, 4) > 0 ? 4 : 1;
+			_sampleCount = _device.CheckMultisampleQualityLevels(BackBufferFormat, 4) > 0 &&
+				_device.CheckMultisampleQualityLevels(StencilFormat, 4) > 0 ? 4 : 1;
 		}
 
 		/// <summary>The swap chain to hand to the SwapChainPanel. Created on the first call.</summary>
@@ -113,7 +152,7 @@ namespace NativeMaps.WinUI.Rendering
 				AlphaMode = AlphaMode.Ignore,
 			};
 			_swapChain = factory.CreateSwapChainForComposition(_device, description);
-			CreateTarget();
+			CreateTargets();
 			return _swapChain;
 		}
 
@@ -129,14 +168,13 @@ namespace NativeMaps.WinUI.Rendering
 			pixelHeight = Math.Max(1, pixelHeight);
 			if (pixelWidth != _pixelWidth || pixelHeight != _pixelHeight)
 			{
-				_targetView?.Dispose();
-				_target?.Dispose();
+				DisposeTargets();
 				_context.ClearState();
 				_context.Flush();
 				_swapChain.ResizeBuffers(2, (uint)pixelWidth, (uint)pixelHeight, BackBufferFormat, SwapChainFlags.None).CheckError();
 				_pixelWidth = pixelWidth;
 				_pixelHeight = pixelHeight;
-				CreateTarget();
+				CreateTargets();
 			}
 			using var swapChain2 = _swapChain.QueryInterface<IDXGISwapChain2>();
 			swapChain2.MatrixTransform = Matrix3x2.CreateScale(1f / scaleX, 1f / scaleY);
@@ -145,17 +183,19 @@ namespace NativeMaps.WinUI.Rendering
 		/// <summary>Draws one frame. Returns false if the GPU was lost (driver update, sleep) and the renderer must be recreated.</summary>
 		public bool Render(MapCamera camera, MapStyle style, TileMeshCache? tiles, int sourceMinZoom, int sourceMaxZoom)
 		{
-			if (_swapChain == null || _targetView == null || _target == null)
+			if (_swapChain == null || _targetView == null || _target == null || _stencilView == null)
 				return true;
 			_frame++;
 
-			var zoom = camera.Zoom;
-			_context.OMSetRenderTargets(_targetView);
-			_context.ClearRenderTargetView(_targetView, BackgroundColor(style, zoom));
+			_context.OMSetRenderTargets(_targetView, _stencilView);
+			_context.ClearRenderTargetView(_targetView, BackgroundColor(style, camera.Zoom));
+			_context.ClearDepthStencilView(_stencilView, DepthStencilClearFlags.Stencil, 1, 0);
 
 			if (tiles != null)
 			{
 				CollectTiles(camera, tiles, sourceMinZoom, sourceMaxZoom);
+				SetCommonState();
+				ClaimTileSquares(camera);
 				DrawLayers(camera, style);
 				TrimGpuTiles();
 			}
@@ -177,11 +217,15 @@ namespace NativeMaps.WinUI.Rendering
 			foreach (var tile in _gpuTiles.Values)
 				tile.Dispose();
 			_gpuTiles.Clear();
-			_targetView?.Dispose();
-			_target?.Dispose();
+			DisposeTargets();
 			_swapChain?.Dispose();
 			_rasterizer.Dispose();
+			_insideSquare.Dispose();
+			_claimSquare.Dispose();
+			_noColor.Dispose();
 			_blend.Dispose();
+			_squareIndices.Dispose();
+			_squareVertices.Dispose();
 			_constants.Dispose();
 			_lineLayout.Dispose();
 			_fillLayout.Dispose();
@@ -217,12 +261,50 @@ namespace NativeMaps.WinUI.Rendering
 			return reader.ReadToEnd();
 		}
 
-		private void CreateTarget()
+		private static DepthStencilDescription StencilState(ComparisonFunction test, StencilOperation onPass)
+		{
+			var face = new DepthStencilOperationDescription
+			{
+				StencilFailOp = StencilOperation.Keep,
+				StencilDepthFailOp = StencilOperation.Keep,
+				StencilPassOp = onPass,
+				StencilFunc = test,
+			};
+			return new DepthStencilDescription
+			{
+				DepthEnable = false,
+				DepthWriteMask = DepthWriteMask.Zero,
+				DepthFunc = ComparisonFunction.Always,
+				StencilEnable = true,
+				StencilReadMask = 0xFF,
+				StencilWriteMask = 0xFF,
+				FrontFace = face,
+				BackFace = face,
+			};
+		}
+
+		private void CreateTargets()
 		{
 			_target = _device.CreateTexture2D(new Texture2DDescription(
 				BackBufferFormat, (uint)_pixelWidth, (uint)_pixelHeight, 1, 1, BindFlags.RenderTarget,
 				ResourceUsage.Default, CpuAccessFlags.None, (uint)_sampleCount, 0));
 			_targetView = _device.CreateRenderTargetView(_target);
+			_stencil = _device.CreateTexture2D(new Texture2DDescription(
+				StencilFormat, (uint)_pixelWidth, (uint)_pixelHeight, 1, 1, BindFlags.DepthStencil,
+				ResourceUsage.Default, CpuAccessFlags.None, (uint)_sampleCount, 0));
+			_stencilView = _device.CreateDepthStencilView(_stencil);
+		}
+
+		private void DisposeTargets()
+		{
+			_stencilView?.Dispose();
+			_stencil?.Dispose();
+			_targetView?.Dispose();
+			_target?.Dispose();
+			_stencilView = null;
+			_stencil = null;
+			_targetView = null;
+			_target = null;
 		}
 
 		private static Color4 BackgroundColor(MapStyle style, double zoom)
@@ -238,43 +320,100 @@ namespace NativeMaps.WinUI.Rendering
 			return new Color4(0.9f, 0.9f, 0.9f, 1);
 		}
 
-		// Finds the visible tiles that are ready, uploading any new meshes. Asking the cache also starts loading the rest.
+		// Picks what to draw: every visible tile that is ready, and for each one still loading, its loaded children
+		// and nearest loaded parent as stand-ins. Asking the cache for a visible tile also starts loading it.
 		private void CollectTiles(MapCamera camera, TileMeshCache tiles, int sourceMinZoom, int sourceMaxZoom)
 		{
 			_frameTiles.Clear();
-			var tileZoom = camera.GetTileZoom(sourceMinZoom, sourceMaxZoom);
-			foreach (var visible in camera.GetVisibleTiles(tileZoom))
+			_frameTileSet.Clear();
+
+			foreach (var visible in camera.GetVisibleTiles(sourceMinZoom, sourceMaxZoom))
 			{
-				if (!tiles.TryGet(visible.Tile, out var mesh) || mesh.IsEmpty)
-					continue;
-				if (!_gpuTiles.TryGetValue(visible.Tile, out var gpu) || !ReferenceEquals(gpu.Mesh, mesh))
+				if (tiles.TryGet(visible.Tile, out var mesh))
 				{
-					gpu?.Dispose();
-					gpu = new GpuTile(_device, mesh);
-					_gpuTiles[visible.Tile] = gpu;
+					// Added even when empty, so a blank tile still hides the parent behind it.
+					AddFrameTile(visible, mesh);
+					continue;
 				}
-				gpu.LastUsedFrame = _frame;
-				_frameTiles.Add((visible, gpu));
+
+				// Zooming out: the finer tiles from before may still be loaded.
+				var tile = visible.Tile;
+				if (tile.Z < TileCoord.MaxZoom)
+				{
+					for (var child = 0; child < 4; child++)
+					{
+						var childTile = new TileCoord(tile.Z + 1, tile.X * 2 + (child & 1), tile.Y * 2 + (child >> 1));
+						if (tiles.TryPeek(childTile, out var childMesh))
+							AddFrameTile(visible with { Tile = childTile }, childMesh);
+					}
+				}
+
+				// Zooming in, or filling whatever the children do not cover: the nearest loaded parent, drawn larger.
+				for (var up = 1; up <= MaxFallbackLevels && tile.Z - up >= 0; up++)
+				{
+					var parent = new TileCoord(tile.Z - up, tile.X >> up, tile.Y >> up);
+					if (tiles.TryPeek(parent, out var parentMesh))
+					{
+						AddFrameTile(visible with { Tile = parent }, parentMesh);
+						break;
+					}
+				}
+			}
+
+			// Coarse tiles first, so finer tiles get the higher stencil numbers and win where they overlap.
+			_frameTiles.Sort((a, b) => a.Visible.Tile.Z.CompareTo(b.Visible.Tile.Z));
+			for (var i = 0; i < _frameTiles.Count; i++)
+				_frameTiles[i] = _frameTiles[i] with { StencilNumber = (uint)(i + 1) };
+		}
+
+		private void AddFrameTile(VisibleTile visible, TileMesh mesh)
+		{
+			if (_frameTiles.Count >= MaxFrameTiles || !_frameTileSet.Add(visible))
+				return;
+			if (!_gpuTiles.TryGetValue(visible.Tile, out var gpu) || !ReferenceEquals(gpu.Mesh, mesh))
+			{
+				gpu?.Dispose();
+				gpu = new GpuTile(_device, mesh);
+				_gpuTiles[visible.Tile] = gpu;
+			}
+			gpu.LastUsedFrame = _frame;
+			_frameTiles.Add(new FrameTile(visible, gpu, 0));
+		}
+
+		private void SetCommonState()
+		{
+			_context.RSSetViewport(new Viewport(_pixelWidth, _pixelHeight));
+			_context.RSSetState(_rasterizer);
+			_context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+			_context.VSSetConstantBuffer(0, _constants);
+			_context.PSSetConstantBuffer(0, _constants);
+			_context.PSSetShader(_colorShader);
+		}
+
+		// Writes each tile's number into the stencil over its square, without touching the colour.
+		private void ClaimTileSquares(MapCamera camera)
+		{
+			_context.OMSetBlendState(_noColor);
+			_context.VSSetShader(_fillShader);
+			_context.IASetInputLayout(_fillLayout);
+			_context.IASetVertexBuffer(0, _squareVertices, (uint)System.Runtime.CompilerServices.Unsafe.SizeOf<Vector2>());
+			_context.IASetIndexBuffer(_squareIndices, Format.R32_UInt, 0);
+
+			var constants = new DrawConstants();
+			foreach (var frameTile in _frameTiles)
+			{
+				constants.TileToClip = camera.GetTileToClip(frameTile.Visible, TileMesh.Extent);
+				_context.UpdateSubresource(constants, _constants);
+				_context.OMSetDepthStencilState(_claimSquare, frameTile.StencilNumber);
+				_context.DrawIndexed(6, 0, 0);
 			}
 		}
 
 		private void DrawLayers(MapCamera camera, MapStyle style)
 		{
-			_context.RSSetViewport(new Viewport(_pixelWidth, _pixelHeight));
-			_context.RSSetState(_rasterizer);
 			_context.OMSetBlendState(_blend);
-			_context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
-			_context.VSSetConstantBuffer(0, _constants);
-			_context.PSSetConstantBuffer(0, _constants);
-			_context.PSSetShader(_colorShader);
-
-			var pixelScaleX = _pixelWidth / camera.ViewportWidth;
-			var pixelScaleY = _pixelHeight / camera.ViewportHeight;
 			var zoom = camera.Zoom;
-			var constants = new DrawConstants
-			{
-				PixelToClip = new Vector2((float)(2 / camera.ViewportWidth), (float)(-2 / camera.ViewportHeight)),
-			};
+			var constants = new DrawConstants();
 
 			for (var styleIndex = 0; styleIndex < style.Layers.Count; styleIndex++)
 			{
@@ -305,23 +444,16 @@ namespace NativeMaps.WinUI.Rendering
 				if (constants.Color.W <= 0 || (kind == TileMeshDrawKind.Line && constants.HalfWidth <= 0))
 					continue;
 
-				foreach (var (visible, gpu) in _frameTiles)
+				foreach (var frameTile in _frameTiles)
 				{
+					var gpu = frameTile.Gpu;
 					if (!TryFindDraw(gpu.Mesh, styleIndex, out var draw))
 						continue;
 
-					var (scale, offsetX, offsetY) = camera.GetTileToScreen(visible, TileMesh.Extent);
-					var size = scale * TileMesh.Extent;
-					var left = (int)Math.Floor(offsetX * pixelScaleX);
-					var top = (int)Math.Floor(offsetY * pixelScaleY);
-					var right = (int)Math.Ceiling((offsetX + size) * pixelScaleX);
-					var bottom = (int)Math.Ceiling((offsetY + size) * pixelScaleY);
-					_context.RSSetScissorRect(Math.Max(0, left), Math.Max(0, top),
-						Math.Max(0, Math.Min(_pixelWidth, right) - Math.Max(0, left)),
-						Math.Max(0, Math.Min(_pixelHeight, bottom) - Math.Max(0, top)));
-
-					constants.TileToClip = camera.GetTileToClip(visible, TileMesh.Extent);
+					constants.TileToClip = camera.GetTileToClip(frameTile.Visible, TileMesh.Extent);
+					constants.TileUnitsPerPixel = (float)camera.GetTileUnitsPerPixel(frameTile.Visible, TileMesh.Extent);
 					_context.UpdateSubresource(constants, _constants);
+					_context.OMSetDepthStencilState(_insideSquare, frameTile.StencilNumber);
 
 					if (kind == TileMeshDrawKind.Fill)
 					{
@@ -368,5 +500,8 @@ namespace NativeMaps.WinUI.Rendering
 				_gpuTiles.Remove(tile);
 			}
 		}
+
+		// A tile drawn this frame: where, its GPU buffers, and the stencil number that marks the pixels it owns.
+		private readonly record struct FrameTile(VisibleTile Visible, GpuTile Gpu, uint StencilNumber);
 	}
 }

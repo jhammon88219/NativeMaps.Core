@@ -12,8 +12,8 @@ namespace NativeMaps.WinUI.Rendering
 	{
 		public Matrix4x4 TileToClip;
 		public Vector4 Color;
-		public Vector2 PixelToClip;
 		public float HalfWidth;
-		public float Padding;
+		public float TileUnitsPerPixel;
+		public Vector2 Padding;
 	}
 }

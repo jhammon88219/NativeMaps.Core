@@ -11,13 +11,13 @@ cbuffer DrawConstants : register(b0)
     // The layer colour, straight alpha (opacity already folded into A).
     float4 Color;
 
-    // How far one device-independent pixel moves in clip space: (2 / width, -2 / height).
-    float2 PixelToClip;
-
     // Half the line width in device-independent pixels. Unused by fills.
     float HalfWidth;
 
-    float Padding;
+    // How many tile units one pixel spans at the view's center, for this tile's zoom.
+    float TileUnitsPerPixel;
+
+    float2 Padding;
 };
 
 struct FillInput
@@ -39,12 +39,11 @@ float4 FillVS(FillInput input) : SV_Position
 
 float4 LineVS(LineInput input) : SV_Position
 {
-    float4 position = mul(float4(input.Position, 0, 1), TileToClip);
-    // Widen in screen pixels, so the line is the same width at every zoom. Scaling by w keeps that true once
-    // the view tilts (step 3); for the flat view w is 1. PixelToClip.y is negative, which flips tile y-down
-    // into clip y-up.
-    position.xy += input.Extrusion * HalfWidth * PixelToClip * position.w;
-    return position;
+    // Widen the line on the ground, by its pixel width converted to tile units. The line is then exactly its style
+    // width at the center of the view at every zoom, and like the rest of a tilted map it narrows with distance and
+    // lies flat on the ground, instead of standing up like a ribbon facing the camera.
+    float2 position = input.Position + input.Extrusion * (HalfWidth * TileUnitsPerPixel);
+    return mul(float4(position, 0, 1), TileToClip);
 }
 
 // Premultiplied alpha out, to match the blend state (source * 1 + destination * (1 - source alpha)).

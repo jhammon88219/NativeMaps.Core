@@ -16,24 +16,33 @@ using ISwapChainPanelNative = Vortice.WinUI.ISwapChainPanelNative;
 namespace NativeMaps.WinUI
 {
 	/// <summary>
-	/// A vector map drawn with Direct3D from a local PMTiles archive. Drag to pan, scroll the mouse wheel to zoom
-	/// toward the pointer. Call <see cref="OpenAsync"/> with a Protomaps basemap file to show it.
+	/// A vector map drawn with Direct3D from a local PMTiles archive. Drag to pan; right-drag (or Ctrl+drag) to rotate
+	/// sideways and tilt up and down; scroll the mouse wheel to zoom smoothly toward the pointer. Call
+	/// <see cref="OpenAsync"/> with a Protomaps basemap file to show it.
 	/// </summary>
 	/// <remarks>
-	/// The map is drawn on demand: only when the view moves, resizes, or a tile finishes loading, never on a fixed
-	/// timer, so an idle map costs no GPU time. A request to draw waits for the next screen refresh
-	/// (CompositionTarget.Rendering), and many requests before then still draw once.
+	/// The map is drawn on demand: only when the view moves, resizes, a tile finishes loading, or a zoom is still
+	/// gliding, never on a fixed timer, so an idle map costs no GPU time. A request to draw waits for the next screen
+	/// refresh (CompositionTarget.Rendering), and many requests before then still draw once.
 	/// </remarks>
 	public sealed partial class MapView : UserControl
 	{
 		// One mouse-wheel notch (120 units) zooms by half a level.
 		private const double ZoomPerWheelNotch = 0.5;
 
+		// Rotate and tilt drag speeds, in degrees per pixel of pointer movement (MapLibre's values).
+		private const double BearingPerPixel = 0.8;
+		private const double PitchPerPixel = 0.5;
+
+		private readonly SmoothZoom _smoothZoom = new();
+		private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
 		private MapRenderer? _renderer;
 		private PmtilesArchive? _archive;
 		private TileMeshCache? _tiles;
 		private bool _renderQueued;
+		private TimeSpan _lastFrameTime;
 		private Windows.Foundation.Point? _dragFrom;
+		private bool _dragRotates;
 
 		public MapView()
 		{
@@ -79,6 +88,14 @@ namespace NativeMaps.WinUI
 		{
 			CompositionTarget.Rendering -= OnRendering;
 			_renderQueued = false;
+
+			var now = _clock.Elapsed;
+			var seconds = (now - _lastFrameTime).TotalSeconds;
+			_lastFrameTime = now;
+			// The first frame of a glide follows an idle gap; count it as one ordinary frame, not the whole gap.
+			if (_smoothZoom.IsActive && _smoothZoom.Step(Camera, Math.Min(seconds, 1.0 / 30)))
+				Invalidate();
+
 			if (_renderer == null)
 				return;
 
@@ -175,11 +192,24 @@ namespace NativeMaps.WinUI
 
 		private void OnPointerPressed(object sender, PointerRoutedEventArgs e)
 		{
-			if (!e.GetCurrentPoint(MapSwapChainPanel).Properties.IsLeftButtonPressed && e.Pointer.PointerDeviceType == PointerDeviceType.Mouse)
+			if (_dragFrom != null)
 				return;
+			var point = e.GetCurrentPoint(MapSwapChainPanel);
+			var rotate = false;
+			if (e.Pointer.PointerDeviceType == PointerDeviceType.Mouse)
+			{
+				var ctrl = (e.KeyModifiers & Windows.System.VirtualKeyModifiers.Control) != 0;
+				if (point.Properties.IsRightButtonPressed || (point.Properties.IsLeftButtonPressed && ctrl))
+					rotate = true;
+				else if (!point.Properties.IsLeftButtonPressed)
+					return;
+			}
+
 			if (MapInputGrid.CapturePointer(e.Pointer))
 			{
-				_dragFrom = e.GetCurrentPoint(MapSwapChainPanel).Position;
+				_smoothZoom.Stop();
+				_dragFrom = point.Position;
+				_dragRotates = rotate;
 				e.Handled = true;
 			}
 		}
@@ -189,7 +219,16 @@ namespace NativeMaps.WinUI
 			if (_dragFrom is not { } from)
 				return;
 			var to = e.GetCurrentPoint(MapSwapChainPanel).Position;
-			Camera.PanBy(to.X - from.X, to.Y - from.Y);
+			if (_dragRotates)
+			{
+				// Sideways turns the map around the view's center; up tilts toward the horizon, down back to flat.
+				Camera.Bearing -= (to.X - from.X) * BearingPerPixel;
+				Camera.Pitch -= (to.Y - from.Y) * PitchPerPixel;
+			}
+			else
+			{
+				Camera.Pan(from.X, from.Y, to.X, to.Y);
+			}
 			_dragFrom = to;
 			Invalidate();
 			e.Handled = true;
@@ -208,7 +247,9 @@ namespace NativeMaps.WinUI
 		{
 			var point = e.GetCurrentPoint(MapSwapChainPanel);
 			var notches = point.Properties.MouseWheelDelta / 120.0;
-			Camera.ZoomAround(point.Position.X, point.Position.Y, notches * ZoomPerWheelNotch);
+			if (!_smoothZoom.IsActive)
+				_lastFrameTime = _clock.Elapsed;
+			_smoothZoom.ZoomBy(Camera, notches * ZoomPerWheelNotch, point.Position.X, point.Position.Y);
 			Invalidate();
 			e.Handled = true;
 		}

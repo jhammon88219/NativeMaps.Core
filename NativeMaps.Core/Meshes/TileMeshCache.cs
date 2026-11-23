@@ -69,6 +69,16 @@ namespace NativeMaps.Core.Meshes
 			}
 		}
 
+		/// <summary>
+		/// The mesh only if it is already loaded; never starts a load. Used to find a parent or child tile to show in
+		/// place of one still loading, without fetching tiles nobody asked for.
+		/// </summary>
+		public bool TryPeek(TileCoord tile, [NotNullWhen(true)] out TileMesh? mesh)
+		{
+			lock (_gate)
+				return TryGetCached(tile, out mesh);
+		}
+
 		/// <summary>The mesh, loading it if needed. A tile the archive lacks gives an empty mesh.</summary>
 		public Task<TileMesh> GetAsync(TileCoord tile)
 		{

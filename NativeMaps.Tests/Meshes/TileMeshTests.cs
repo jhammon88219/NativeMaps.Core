@@ -159,6 +159,25 @@ namespace NativeMaps.Tests.Meshes
 		}
 
 		[Fact]
+		public async Task PeekingNeverStartsALoad()
+		{
+			var tile = new TileCoord(2, 1, 1);
+			using var archive = await Archive(tile);
+			var cache = new TileMeshCache(archive, Style);
+			var loads = 0;
+			cache.TileLoaded += (_, _) => Interlocked.Increment(ref loads);
+
+			Assert.False(cache.TryPeek(tile, out _));
+			await Task.Delay(200);
+			Assert.Equal(0, loads);
+			Assert.Equal(0, cache.Count);
+
+			await cache.GetAsync(tile);
+			Assert.True(cache.TryPeek(tile, out var mesh));
+			Assert.Equal(6, mesh.FillIndices.Length);
+		}
+
+		[Fact]
 		public async Task ManyRequestsForOneTileLoadItOnce()
 		{
 			var tile = new TileCoord(2, 1, 1);

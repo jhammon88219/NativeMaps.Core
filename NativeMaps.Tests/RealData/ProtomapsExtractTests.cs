@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Text.Json;
+using NativeMaps.Core.Cameras;
 using NativeMaps.Core.Meshes;
 using NativeMaps.Core.Mvt;
 using NativeMaps.Core.Pmtiles;
@@ -57,21 +58,14 @@ namespace NativeMaps.Tests.RealData
 		}
 
 		[RealDataFact]
-		public async Task TilesAlongTheCenterDecodeCompletely()
+		public async Task CityTilesDecodeCompletely()
 		{
 			using var archive = await PmtilesArchive.OpenFileAsync(RealDataFactAttribute.ArchivePath!);
-			var header = archive.Header;
 			var buffer = new MvtGeometryBuffer();
 			var decodedTiles = 0;
 
-			// One tile per zoom, all containing the archive's center point, from its shallowest zoom to its deepest.
-			for (int z = header.MinZoom; z <= header.MaxZoom; z++)
+			foreach (var (tile, bytes) in await CityPath(archive))
 			{
-				var tile = TileAt(header.CenterLongitude, header.CenterLatitude, z);
-				var bytes = await archive.GetTileAsync(tile);
-				if (bytes is null)
-					continue;
-
 				var mvt = MvtTile.Parse(bytes);
 				Assert.All(mvt.Layers, layer => Assert.Contains(layer.Name, ProtomapsLayers));
 				foreach (var layer in mvt.Layers)
@@ -96,24 +90,19 @@ namespace NativeMaps.Tests.RealData
 				decodedTiles++;
 			}
 
-			Assert.True(decodedTiles > 0, "The archive had no tiles at its own center point.");
+			Assert.True(decodedTiles > 0, "The archive had no tiles to follow down.");
 		}
 
 		[RealDataFact]
-		public async Task CenterTilesBuildMeshesWhosePolygonsAreFullyCovered()
+		public async Task CityTilesBuildMeshesWhosePolygonsAreFullyCovered()
 		{
 			using var archive = await PmtilesArchive.OpenFileAsync(RealDataFactAttribute.ArchivePath!);
-			var header = archive.Header;
 			var builder = new TileMeshBuilder(ProtomapsStarterStyle.Light, ProtomapsStarterStyle.SourceName);
 			var geometry = new MvtGeometryBuffer();
 			int polygons = 0, mismatches = 0, meshesWithDraws = 0;
 
-			for (int z = header.MinZoom; z <= header.MaxZoom; z++)
+			foreach (var (tile, bytes) in await CityPath(archive))
 			{
-				var tile = TileAt(header.CenterLongitude, header.CenterLatitude, z);
-				var bytes = await archive.GetTileAsync(tile);
-				if (bytes is null)
-					continue;
 				var mvt = MvtTile.Parse(bytes);
 
 				var mesh = builder.Build(tile, mvt);
@@ -151,25 +140,22 @@ namespace NativeMaps.Tests.RealData
 				}
 			}
 
-			Assert.True(meshesWithDraws > 0, "No center tile produced anything to draw.");
+			Assert.True(meshesWithDraws > 0, "No tile produced anything to draw.");
 			Assert.True(polygons > 0);
 			// Real map data has the odd self-touching polygon that no triangulation covers exactly; allow very few.
 			Assert.True(mismatches <= polygons / 200, $"{mismatches} of {polygons} polygons were not covered exactly.");
 		}
 
 		[RealDataFact]
-		public async Task CenterTilesCarryPlaceLabels()
+		public async Task CityTilesCarryPlaceLabels()
 		{
 			using var archive = await PmtilesArchive.OpenFileAsync(RealDataFactAttribute.ArchivePath!);
-			var header = archive.Header;
 			var builder = new TileMeshBuilder(ProtomapsStarterStyle.Light, ProtomapsStarterStyle.SourceName);
 			var labels = new List<string>();
 
-			for (var z = Math.Max(4, (int)header.MinZoom); z <= Math.Min(10, (int)header.MaxZoom); z++)
+			foreach (var (tile, bytes) in await CityPath(archive))
 			{
-				var tile = TileAt(header.CenterLongitude, header.CenterLatitude, z);
-				var bytes = await archive.GetTileAsync(tile);
-				if (bytes is null)
+				if (tile.Z < 4 || tile.Z > 10)
 					continue;
 				var mesh = builder.Build(tile, MvtTile.Parse(bytes));
 				foreach (var label in mesh.Labels)
@@ -182,6 +168,27 @@ namespace NativeMaps.Tests.RealData
 			}
 
 			Assert.NotEmpty(labels);
+		}
+
+		[RealDataFact]
+		public async Task CityTilesCarryRoadNames()
+		{
+			using var archive = await PmtilesArchive.OpenFileAsync(RealDataFactAttribute.ArchivePath!);
+			var builder = new TileMeshBuilder(ProtomapsStarterStyle.Light, ProtomapsStarterStyle.SourceName);
+			var names = new List<string>();
+
+			foreach (var (tile, bytes) in await CityPath(archive))
+			{
+				if (tile.Z < 11)
+					continue;
+				foreach (var label in builder.Build(tile, MvtTile.Parse(bytes)).LineLabels)
+				{
+					Assert.True(label.Path.Count >= 2);
+					names.Add(label.Text);
+				}
+			}
+
+			Assert.NotEmpty(names);
 		}
 
 		private static IEnumerable<(Vector2[] Points, int[] Holes)> GroupPolygons(MvtGeometryBuffer geometry)
@@ -221,14 +228,75 @@ namespace NativeMaps.Tests.RealData
 			return sum;
 		}
 
+		[RealDataFact]
+		public async Task RoadNamesArePlacedInACityView()
+		{
+			using var archive = await PmtilesArchive.OpenFileAsync(RealDataFactAttribute.ArchivePath!);
+			var (cityTile, _) = (await CityPath(archive)).Last(t => t.Tile.Z <= 14);
+			var camera = new MapCamera { Zoom = cityTile.Z + 0.5 };
+			camera.SetViewport(1600, 1000);
+			var tilesPerSide = (double)(1L << cityTile.Z);
+			camera.CenterWorld = new WorldPoint((cityTile.X + 0.5) / tilesPerSide, (cityTile.Y + 0.5) / tilesPerSide);
+
+			var tiles = new List<(VisibleTile, TileMesh)>();
+			foreach (var visible in camera.GetVisibleTiles(archive.MinZoom, archive.MaxZoom))
+			{
+				var bytes = await archive.GetTileAsync(visible.Tile);
+				if (bytes != null)
+					tiles.Add((visible, new TileMeshBuilder(ProtomapsStarterStyle.Light, ProtomapsStarterStyle.SourceName).Build(visible.Tile, MvtTile.Parse(bytes))));
+			}
+			var placed = new NativeMaps.Core.Labels.LabelPlacer(new NativeMaps.Tests.Fixtures.FakeTextEngine()).Place(camera, ProtomapsStarterStyle.Light, tiles);
+
+			var roadNames = placed.Where(l => l.LineGlyphs != null).ToList();
+			Assert.NotEmpty(roadNames);
+			// Every letter of every placed road name lies on or near the screen, and none reads upside down.
+			Assert.All(roadNames.SelectMany(l => l.LineGlyphs!), g =>
+			{
+				Assert.InRange(g.Pen.X, -100, 1700);
+				Assert.InRange(g.Pen.Y, -100, 1100);
+				Assert.True(MathF.Cos(g.Angle) >= -0.1f, "A letter reads upside down.");
+			});
+		}
+
+		// Big cities on every inhabited continent, so any populated extract contains at least one.
+		private static readonly (string Name, double Longitude, double Latitude)[] Cities =
+		[
+			("New York", -73.985, 40.758), ("Los Angeles", -118.244, 34.052), ("Oklahoma City", -97.516, 35.468),
+			("Toronto", -79.383, 43.653), ("Mexico City", -99.133, 19.433), ("Sao Paulo", -46.633, -23.550),
+			("London", -0.128, 51.507), ("Paris", 2.352, 48.857), ("Berlin", 13.405, 52.520), ("Cairo", 31.236, 30.044),
+			("Lagos", 3.379, 6.524), ("Delhi", 77.209, 28.614), ("Tokyo", 139.767, 35.681), ("Shanghai", 121.474, 31.230),
+			("Sydney", 151.209, -33.868),
+		];
+
+		// The tiles over the first big city the archive covers at its deepest zoom, one per zoom from shallowest to
+		// deepest. The header's center and bounds cannot be relied on to point at data (an extract may keep world-wide
+		// low zooms and record a center of 0, 0), but a big city inside the extract always has dense, named data.
+		private static async Task<List<(TileCoord Tile, byte[] Bytes)>> CityPath(PmtilesArchive archive)
+		{
+			var header = archive.Header;
+			foreach (var (_, longitude, latitude) in Cities)
+			{
+				if (await archive.GetTileAsync(TileAt(longitude, latitude, header.MaxZoom)) == null)
+					continue;
+				var path = new List<(TileCoord, byte[])>();
+				for (int z = header.MinZoom; z <= header.MaxZoom; z++)
+				{
+					var tile = TileAt(longitude, latitude, z);
+					if (await archive.GetTileAsync(tile) is { } bytes)
+						path.Add((tile, bytes));
+				}
+				return path;
+			}
+			Assert.Fail("The archive covers none of the test cities at its deepest zoom.");
+			return [];
+		}
+
 		// Web Mercator: longitude maps linearly to x; latitude goes through the Mercator projection to y.
 		private static TileCoord TileAt(double longitude, double latitude, int z)
 		{
+			var world = WebMercator.ToWorld(new GeoPoint(longitude, latitude));
 			var n = 1 << z;
-			var x = (int)Math.Floor((longitude + 180.0) / 360.0 * n);
-			var latitudeRadians = latitude * Math.PI / 180.0;
-			var y = (int)Math.Floor((1.0 - Math.Log(Math.Tan(latitudeRadians) + 1.0 / Math.Cos(latitudeRadians)) / Math.PI) / 2.0 * n);
-			return new TileCoord(z, Math.Clamp(x, 0, n - 1), Math.Clamp(y, 0, n - 1));
+			return new TileCoord(z, Math.Clamp((int)(world.X * n), 0, n - 1), Math.Clamp((int)(world.Y * n), 0, n - 1));
 		}
 	}
 }

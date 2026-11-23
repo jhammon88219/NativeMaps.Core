@@ -36,8 +36,34 @@ namespace NativeMaps.Core.Labels
 			Count = 0;
 		}
 
+		/// <summary>
+		/// Takes all the boxes (one label's letters, say) if none of them overlaps a taken box, or none of them. Boxes in
+		/// the group may overlap each other.
+		/// </summary>
+		public bool TryInsertAll(IReadOnlyList<ScreenBox> boxes)
+		{
+			foreach (var box in boxes)
+			{
+				if (IsTaken(box))
+					return false;
+			}
+			foreach (var box in boxes)
+				Insert(box);
+			Count++;
+			return true;
+		}
+
 		/// <summary>Takes the box if no taken box overlaps it; returns whether it was taken. Parts outside the view are ignored.</summary>
 		public bool TryInsert(ScreenBox box)
+		{
+			if (IsTaken(box))
+				return false;
+			Insert(box);
+			Count++;
+			return true;
+		}
+
+		private bool IsTaken(ScreenBox box)
 		{
 			var (minColumn, minRow, maxColumn, maxRow) = CellRange(box);
 			for (var row = minRow; row <= maxRow; row++)
@@ -50,18 +76,21 @@ namespace NativeMaps.Core.Labels
 					foreach (var taken in cell)
 					{
 						if (taken.Overlaps(box))
-							return false;
+							return true;
 					}
 				}
 			}
+			return false;
+		}
 
+		private void Insert(ScreenBox box)
+		{
+			var (minColumn, minRow, maxColumn, maxRow) = CellRange(box);
 			for (var row = minRow; row <= maxRow; row++)
 			{
 				for (var column = minColumn; column <= maxColumn; column++)
 					(_cells[row * _columns + column] ??= new List<ScreenBox>()).Add(box);
 			}
-			Count++;
-			return true;
 		}
 
 		private (int MinColumn, int MinRow, int MaxColumn, int MaxRow) CellRange(ScreenBox box) =>

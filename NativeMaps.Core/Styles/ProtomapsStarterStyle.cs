@@ -79,6 +79,27 @@ namespace NativeMaps.Core.Styles
 				Filter = Compare("kind_detail", Comparison.Greater, 2),
 			},
 
+			// Road names along the roads. Listed before the place labels, so town names win where they collide.
+			new SymbolStyleLayer("roads_labels_minor", source, "roads", "name", 12, ColorRgba.FromHex("#91888b"))
+			{
+				Filter = IsAnyOf("kind", "minor_road", "other", "path"),
+				Placement = SymbolPlacement.Line,
+				HaloColor = ColorRgba.FromHex("#ffffff"),
+				HaloWidth = 1,
+				SortKey = "min_zoom",
+				MinZoom = 15,
+			},
+
+			new SymbolStyleLayer("roads_labels_major", source, "roads", "name", 12, ColorRgba.FromHex("#938a8d"))
+			{
+				Filter = IsAnyOf("kind", "highway", "major_road"),
+				Placement = SymbolPlacement.Line,
+				HaloColor = ColorRgba.FromHex("#ffffff"),
+				HaloWidth = 1,
+				SortKey = "min_zoom",
+				MinZoom = 11,
+			},
+
 			// Place labels. The last layer wins collisions, so the most important kinds come last.
 			new SymbolStyleLayer("places_subplace", source, "places", "name", ZoomValue.Linear((11, 10), (16, 13)), ColorRgba.FromHex("#8f8f8f"))
 			{

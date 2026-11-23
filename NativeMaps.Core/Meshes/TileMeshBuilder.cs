@@ -48,6 +48,7 @@ namespace NativeMaps.Core.Meshes
 			var lineIndices = new List<uint>();
 			var draws = new List<TileMeshDraw>();
 			var labels = new List<TileLabel>();
+			var lineLabels = new List<TileLineLabel>();
 
 			for (var styleIndex = 0; styleIndex < _style.Layers.Count; styleIndex++)
 			{
@@ -58,7 +59,11 @@ namespace NativeMaps.Core.Meshes
 					case SymbolStyleLayer symbol:
 					{
 						var layer = vectorTile.GetLayer(symbol.SourceLayer);
-						if (layer != null)
+						if (layer == null)
+							break;
+						if (symbol.Placement == SymbolPlacement.Line)
+							AddLineLabels(layer, symbol, styleIndex, lineLabels);
+						else
 							AddLabels(layer, symbol, styleIndex, labels);
 						break;
 					}
@@ -87,7 +92,7 @@ namespace NativeMaps.Core.Meshes
 				}
 			}
 
-			return new TileMesh(tile, fillVertices.ToArray(), fillIndices.ToArray(), lineVertices.ToArray(), lineIndices.ToArray(), draws.ToArray(), labels.ToArray());
+			return new TileMesh(tile, fillVertices.ToArray(), fillIndices.ToArray(), lineVertices.ToArray(), lineIndices.ToArray(), draws.ToArray(), labels.ToArray(), lineLabels.ToArray());
 		}
 
 		// Point labels: one per point of each matching point feature that has the text property.
@@ -96,24 +101,52 @@ namespace NativeMaps.Core.Meshes
 			var scale = (float)TileMesh.Extent / layer.Extent;
 			foreach (var feature in layer.Features)
 			{
-				if (feature.GeometryType != MvtGeometryType.Point || (symbol.Filter != null && !symbol.Filter.Matches(feature)))
+				if (feature.GeometryType != MvtGeometryType.Point || !TryGetLabelText(feature, symbol, out var text, out var sortKey))
 					continue;
-				if (!feature.TryGetProperty(symbol.TextField, out var value))
-					continue;
-				var text = value.ToString().Trim();
-				if (text.Length == 0)
-					continue;
-				if (symbol.Uppercase)
-					text = text.ToUpperInvariant();
-
-				double sortKey = 0;
-				if (symbol.SortKey != null && feature.TryGetProperty(symbol.SortKey, out var rank))
-					rank.TryGetDouble(out sortKey);
-
 				feature.DecodeGeometry(_geometry);
 				foreach (var point in _geometry.Points)
 					labels.Add(new TileLabel(styleIndex, text, new Vector2(point.X * scale, point.Y * scale), sortKey));
 			}
+		}
+
+		// Line labels: one per line of each matching line feature that has the text property, keeping the line's path.
+		private void AddLineLabels(MvtLayer layer, SymbolStyleLayer symbol, int styleIndex, List<TileLineLabel> labels)
+		{
+			var scale = (float)TileMesh.Extent / layer.Extent;
+			foreach (var feature in layer.Features)
+			{
+				if (feature.GeometryType != MvtGeometryType.LineString || !TryGetLabelText(feature, symbol, out var text, out var sortKey))
+					continue;
+				feature.DecodeGeometry(_geometry);
+				for (var part = 0; part < _geometry.PartCount; part++)
+				{
+					var line = _geometry.GetPart(part);
+					if (line.Length < 2)
+						continue;
+					var path = new Vector2[line.Length];
+					for (var i = 0; i < line.Length; i++)
+						path[i] = new Vector2(line[i].X * scale, line[i].Y * scale);
+					labels.Add(new TileLineLabel(styleIndex, text, path, sortKey));
+				}
+			}
+		}
+
+		private static bool TryGetLabelText(in MvtFeature feature, SymbolStyleLayer symbol, out string text, out double sortKey)
+		{
+			text = string.Empty;
+			sortKey = 0;
+			if (symbol.Filter != null && !symbol.Filter.Matches(feature))
+				return false;
+			if (!feature.TryGetProperty(symbol.TextField, out var value))
+				return false;
+			text = value.ToString().Trim();
+			if (text.Length == 0)
+				return false;
+			if (symbol.Uppercase)
+				text = text.ToUpperInvariant();
+			if (symbol.SortKey != null && feature.TryGetProperty(symbol.SortKey, out var rank))
+				rank.TryGetDouble(out sortKey);
+			return true;
 		}
 
 		private void AddFills(MvtLayer layer, FeatureFilter? filter, List<Vector2> vertices, List<uint> indices)

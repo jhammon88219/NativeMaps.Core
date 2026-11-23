@@ -1,8 +1,9 @@
 namespace NativeMaps.Core.Styles.StyleLayers
 {
 	/// <summary>
-	/// Writes a text label at each point feature of one tile layer, such as town names from "places". Labels always face
-	/// the screen and keep their size; ones that would overlap a more important label are left out.
+	/// Writes text labels from one tile layer: centred on point features (town names from "places") or along line
+	/// features (street names from "roads"), depending on <see cref="Placement"/>. Labels keep their size and stay
+	/// readable however the map turns; ones that would overlap a more important label are left out.
 	/// </summary>
 	/// <param name="TextField">The feature property holding the text, such as "name".</param>
 	/// <param name="TextSize">The text size in pixels (the font's em size), which may change with zoom.</param>
@@ -33,5 +34,20 @@ namespace NativeMaps.Core.Styles.StyleLayers
 
 		/// <summary>Space kept clear around the label, in pixels, so neighbouring labels do not touch.</summary>
 		public double Padding { get; init; } = 2;
+
+		/// <summary>Points (the default) or along lines.</summary>
+		public SymbolPlacement Placement { get; init; } = SymbolPlacement.Point;
+
+		/// <summary>
+		/// For line labels: how far apart, in pixels, repeats of a label along one line are tried, and how close two labels
+		/// with the same text may be. MapLibre's default is 250.
+		/// </summary>
+		public double Spacing { get; init; } = 250;
+
+		/// <summary>
+		/// For line labels: the sharpest bend, in degrees, allowed between neighbouring letters. Where a line turns more
+		/// sharply under the text, that placement is skipped, since the letters would crowd or splay. MapLibre's default is 45.
+		/// </summary>
+		public double MaxAngle { get; init; } = 45;
 	}
 }

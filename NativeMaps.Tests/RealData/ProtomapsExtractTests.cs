@@ -104,7 +104,7 @@ namespace NativeMaps.Tests.RealData
 		{
 			using var archive = await PmtilesArchive.OpenFileAsync(RealDataFactAttribute.ArchivePath!);
 			var header = archive.Header;
-			var builder = new TileMeshBuilder(ProtomapsStarterStyle.Light);
+			var builder = new TileMeshBuilder(ProtomapsStarterStyle.Light, ProtomapsStarterStyle.SourceName);
 			var geometry = new MvtGeometryBuffer();
 			int polygons = 0, mismatches = 0, meshesWithDraws = 0;
 
@@ -162,7 +162,7 @@ namespace NativeMaps.Tests.RealData
 		{
 			using var archive = await PmtilesArchive.OpenFileAsync(RealDataFactAttribute.ArchivePath!);
 			var header = archive.Header;
-			var builder = new TileMeshBuilder(ProtomapsStarterStyle.Light);
+			var builder = new TileMeshBuilder(ProtomapsStarterStyle.Light, ProtomapsStarterStyle.SourceName);
 			var labels = new List<string>();
 
 			for (var z = Math.Max(4, (int)header.MinZoom); z <= Math.Min(10, (int)header.MaxZoom); z++)

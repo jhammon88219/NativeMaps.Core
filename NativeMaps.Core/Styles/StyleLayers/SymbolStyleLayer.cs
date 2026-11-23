@@ -4,15 +4,17 @@ namespace NativeMaps.Core.Styles.StyleLayers
 	/// Writes a text label at each point feature of one tile layer, such as town names from "places". Labels always face
 	/// the screen and keep their size; ones that would overlap a more important label are left out.
 	/// </summary>
-	/// <param name="SourceLayer">The tile layer to draw from, such as "places".</param>
 	/// <param name="TextField">The feature property holding the text, such as "name".</param>
 	/// <param name="TextSize">The text size in pixels (the font's em size), which may change with zoom.</param>
-	public sealed record SymbolStyleLayer(string Id, string SourceLayer, string TextField, ZoomValue TextSize, ColorRgba TextColor) : StyleLayer(Id)
+	public sealed record SymbolStyleLayer(string Id, string Source, string SourceLayer, string TextField, ZoomValue TextSize, ColorRgba TextColor)
+		: SourceStyleLayer(Id, Source, SourceLayer)
 	{
-		/// <summary>Which features to label; null labels every point of the source layer.</summary>
-		public FeatureFilter? Filter { get; init; }
-
-		public LabelFont Font { get; init; } = LabelFont.Regular;
+		/// <summary>
+		/// The font, by the name it was registered under. Noto Sans Regular, Medium and Italic are built in (see
+		/// <see cref="LabelFonts"/>); an app can register others with the map view. An unknown name falls back to
+		/// <see cref="LabelFonts.Default"/>.
+		/// </summary>
+		public string Font { get; init; } = LabelFonts.Default;
 
 		/// <summary>The outline drawn around the letters to keep them readable over busy map detail.</summary>
 		public ColorRgba HaloColor { get; init; }

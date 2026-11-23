@@ -30,6 +30,19 @@ namespace NativeMaps.Tests.Pmtiles
 		}
 
 		[Fact]
+		public async Task IsATileSourceWithTheHeadersZoomRange()
+		{
+			var builder = new PmtilesArchiveBuilder();
+			builder.AddTile(2, 1, 1, Content("a")).AddTile(6, 10, 10, Content("b"));
+			using var archive = await Open(builder.Build());
+			NativeMaps.Core.Sources.ITileSource source = archive;
+
+			Assert.Equal(2, source.MinZoom);
+			Assert.Equal(6, source.MaxZoom);
+			Assert.Equal(Content("b"), await source.GetTileAsync(new TileCoord(6, 10, 10)));
+		}
+
+		[Fact]
 		public async Task ReturnsNullForTilesItDoesNotHave()
 		{
 			var builder = new PmtilesArchiveBuilder();

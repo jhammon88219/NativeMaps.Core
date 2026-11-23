@@ -6,6 +6,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using NativeMaps.Core.Pmtiles.RangeSources;
+using NativeMaps.Core.Sources;
 using NativeMaps.Core.Tiles;
 
 namespace NativeMaps.Core.Pmtiles
@@ -17,7 +18,7 @@ namespace NativeMaps.Core.Pmtiles
 	/// Finding a tile walks the root directory (kept in memory from opening) and, in large archives, a leaf directory
 	/// (kept in a small cache), then reads only that tile's bytes. Safe to use from several threads at once.
 	/// </remarks>
-	public sealed class PmtilesArchive : IDisposable
+	public sealed class PmtilesArchive : ITileSource, IDisposable
 	{
 		// The spec guarantees the header and the root directory fit in the first 16 KiB, so one read gets both.
 		private const int InitialReadLength = 16 * 1024;
@@ -41,6 +42,10 @@ namespace NativeMaps.Core.Pmtiles
 		}
 
 		public PmtilesHeader Header { get; }
+
+		public int MinZoom => Header.MinZoom;
+
+		public int MaxZoom => Header.MaxZoom;
 
 		/// <summary>Opens the archive in <paramref name="source"/>: reads the header and the root directory.</summary>
 		/// <param name="ownsSource">True to dispose <paramref name="source"/> with the archive (or if opening fails).</param>

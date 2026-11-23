@@ -67,8 +67,8 @@ namespace NativeMaps.Tests.Labels
 		// Towns at 10 px, countries at 20 px; countries are listed last, so they win.
 		private static readonly MapStyle Style = new("labels",
 		[
-			new SymbolStyleLayer("towns", "places", "name", 10, Grey) { SortKey = "min_zoom", Padding = 0 },
-			new SymbolStyleLayer("countries", "places", "name", 20, Grey) { Padding = 0, MaxZoom = 9 },
+			new SymbolStyleLayer("towns", "basemap", "places", "name", 10, Grey) { SortKey = "min_zoom", Padding = 0 },
+			new SymbolStyleLayer("countries", "basemap", "places", "name", 20, Grey) { Padding = 0, MaxZoom = 9 },
 		]);
 
 		// A camera at zoom 3 looking at the middle of tile 3/4/4, whose 4096 units span exactly 512 pixels: 8 units a pixel.
@@ -99,10 +99,10 @@ namespace NativeMaps.Tests.Labels
 			places.Extent = 512;
 			var style = new MapStyle("split",
 			[
-				new SymbolStyleLayer("towns", "places", "name", 10, Grey) { Filter = FeatureFilter.Is("kind", "town"), SortKey = "min_zoom" },
-				new SymbolStyleLayer("countries", "places", "name", 20, Grey) { Filter = FeatureFilter.Is("kind", "country") },
+				new SymbolStyleLayer("towns", "basemap", "places", "name", 10, Grey) { Filter = FeatureFilter.Is("kind", "town"), SortKey = "min_zoom" },
+				new SymbolStyleLayer("countries", "basemap", "places", "name", 20, Grey) { Filter = FeatureFilter.Is("kind", "country") },
 			]);
-			return new TileMeshBuilder(style).Build(Tile.Tile, MvtTile.Parse(builder.Build()));
+			return new TileMeshBuilder(style, "basemap").Build(Tile.Tile, MvtTile.Parse(builder.Build()));
 		}
 
 		private static IReadOnlyList<PlacedLabel> Place(MapCamera camera, params (VisibleTile, TileMesh)[] tiles) =>
@@ -205,8 +205,8 @@ namespace NativeMaps.Tests.Labels
 	{
 		private static PlacedLabel Label(string text, float size = 16)
 		{
-			var layer = new SymbolStyleLayer("l", "places", "name", size, ColorRgba.FromHex("#123456")) { HaloColor = ColorRgba.FromHex("#fff"), HaloWidth = 1.5 };
-			return new PlacedLabel(layer, new FakeTextEngine().Shape(text, LabelFont.Regular), 100, 200, size);
+			var layer = new SymbolStyleLayer("l", "basemap", "places", "name", size, ColorRgba.FromHex("#123456")) { HaloColor = ColorRgba.FromHex("#fff"), HaloWidth = 1.5 };
+			return new PlacedLabel(layer, new FakeTextEngine().Shape(text, LabelFonts.Default), 100, 200, size);
 		}
 
 		[Fact]
@@ -264,7 +264,7 @@ namespace NativeMaps.Tests.Labels
 				.Feature(MvtGeometryType.LineString, GeometryCommands.Line((0, 0), (5, 5)), 4, ("name", "Not a point"), ("kind", "region"));
 			var style = new MapStyle("s",
 			[
-				new SymbolStyleLayer("regions", "places", "name", 12, ColorRgba.FromHex("#000"))
+				new SymbolStyleLayer("regions", "basemap", "places", "name", 12, ColorRgba.FromHex("#000"))
 				{
 					Filter = FeatureFilter.Is("kind", "region"),
 					Uppercase = true,
@@ -272,7 +272,7 @@ namespace NativeMaps.Tests.Labels
 				},
 			]);
 
-			var mesh = new TileMeshBuilder(style).Build(new TileCoord(5, 1, 1), MvtTile.Parse(builder.Build()));
+			var mesh = new TileMeshBuilder(style, "basemap").Build(new TileCoord(5, 1, 1), MvtTile.Parse(builder.Build()));
 
 			var label = Assert.Single(mesh.Labels);
 			Assert.Equal(new TileLabel(0, "OKLAHOMA", new Vector2(100, 200), 3.5), label);

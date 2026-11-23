@@ -20,32 +20,65 @@ namespace NativeMaps.WinUI.Text
 	/// replace <see cref="Shape"/> later without changing anything else.
 	/// </para>
 	/// <para>
-	/// The font files are embedded resources. DirectWrite reads fonts from files, so the first engine in a process
-	/// writes them to a NativeMaps folder under the user's temporary files (once; later runs reuse them).
+	/// Fonts are looked up by name. The built-in Noto Sans faces are embedded resources; DirectWrite reads fonts from
+	/// files, so the first engine in a process writes them to a NativeMaps folder under the user's temporary files (once;
+	/// later runs reuse them). Apps add their own with <see cref="RegisterFont"/>.
 	/// </para>
 	/// </remarks>
 	internal sealed class DirectWriteTextEngine : ITextEngine, IDisposable
 	{
 		private readonly IDWriteFactory _factory;
-		private readonly Dictionary<LabelFont, Face> _faces = new();
+		private readonly Dictionary<string, Face> _faces = new(StringComparer.OrdinalIgnoreCase);
 
 		public DirectWriteTextEngine()
 		{
 			_factory = DWrite.DWriteCreateFactory<IDWriteFactory>(FactoryType.Isolated);
 			var folder = ExtractFonts();
-			foreach (var (font, file) in new[] { (LabelFont.Regular, "NotoSans-Regular.ttf"), (LabelFont.Medium, "NotoSans-Medium.ttf"), (LabelFont.Italic, "NotoSans-Italic.ttf") })
-			{
-				using var fontFile = _factory.CreateFontFileReference(Path.Combine(folder, file), null);
-				var face = _factory.CreateFontFace(FontFaceType.Truetype, [fontFile], 0, FontSimulations.None)
-					?? throw new InvalidOperationException($"DirectWrite could not open the font {file}.");
-				_faces[font] = new Face(face, face.QueryInterface<IDWriteFontFace1>(), face.Metrics);
-			}
+			RegisterFont(LabelFonts.NotoSansRegular, Path.Combine(folder, "NotoSans-Regular.ttf"));
+			RegisterFont(LabelFonts.NotoSansMedium, Path.Combine(folder, "NotoSans-Medium.ttf"));
+			RegisterFont(LabelFonts.NotoSansItalic, Path.Combine(folder, "NotoSans-Italic.ttf"));
 		}
 
-		public ShapedText Shape(string text, LabelFont font)
+		/// <summary>
+		/// Makes the font in <paramref name="path"/> (TrueType or OpenType; <paramref name="faceIndex"/> picks one face
+		/// from a .ttc collection) available to styles as <paramref name="name"/>. Registering a name again replaces it.
+		/// </summary>
+		/// <exception cref="ArgumentException">DirectWrite cannot read the file as a font.</exception>
+		public void RegisterFont(string name, string path, int faceIndex = 0)
+		{
+			ArgumentException.ThrowIfNullOrWhiteSpace(name);
+			ArgumentException.ThrowIfNullOrWhiteSpace(path);
+			if (!File.Exists(path))
+				throw new FileNotFoundException("The font file does not exist.", path);
+
+			using var fontFile = _factory.CreateFontFileReference(Path.GetFullPath(path), null);
+			IDWriteFontFace? face = null;
+			// The file's own outline format decides the face type; trying each in turn avoids parsing the font here.
+			foreach (var type in new[] { FontFaceType.Truetype, FontFaceType.Cff, FontFaceType.TruetypeCollection, FontFaceType.OpentypeCollection })
+			{
+				try
+				{
+					face = _factory.CreateFontFace(type, [fontFile], (uint)faceIndex, FontSimulations.None);
+					if (face != null)
+						break;
+				}
+				catch (SharpGen.Runtime.SharpGenException)
+				{
+				}
+			}
+			if (face == null)
+				throw new ArgumentException($"DirectWrite cannot read {path} as a font.", nameof(path));
+
+			if (_faces.Remove(name, out var previous))
+				previous.Dispose();
+			_faces[name] = new Face(face, face.QueryInterface<IDWriteFontFace1>(), face.Metrics, name);
+		}
+
+		public ShapedText Shape(string text, string font)
 		{
 			ArgumentNullException.ThrowIfNull(text);
-			var face = _faces[font];
+			var face = FaceFor(font);
+			font = face.Name;
 			var unitsPerEm = (float)face.Metrics.DesignUnitsPerEm;
 
 			var codePoints = new List<uint>(text.Length);
@@ -73,7 +106,7 @@ namespace NativeMaps.WinUI.Text
 
 		public GlyphBitmap? Rasterize(GlyphKey glyph, float pixelSize)
 		{
-			var face = _faces[glyph.Font];
+			var face = FaceFor(glyph.Font);
 			var run = new GlyphRun
 			{
 				FontFace = face.FontFace,
@@ -103,13 +136,14 @@ namespace NativeMaps.WinUI.Text
 		public void Dispose()
 		{
 			foreach (var face in _faces.Values)
-			{
-				face.FontFace1.Dispose();
-				face.FontFace.Dispose();
-			}
+				face.Dispose();
 			_faces.Clear();
 			_factory.Dispose();
 		}
+
+		// The registered font of that name, or the default font when there is none.
+		private Face FaceFor(string font) =>
+			font != null && _faces.TryGetValue(font, out var face) ? face : _faces[LabelFonts.Default];
 
 		// Writes the embedded fonts to disk once, keyed by assembly version so an update brings new files.
 		private static string ExtractFonts()
@@ -142,6 +176,13 @@ namespace NativeMaps.WinUI.Text
 			return folder;
 		}
 
-		private sealed record Face(IDWriteFontFace FontFace, IDWriteFontFace1 FontFace1, FontMetrics Metrics);
+		private sealed record Face(IDWriteFontFace FontFace, IDWriteFontFace1 FontFace1, FontMetrics Metrics, string Name) : IDisposable
+		{
+			public void Dispose()
+			{
+				FontFace1.Dispose();
+				FontFace.Dispose();
+			}
+		}
 	}
 }

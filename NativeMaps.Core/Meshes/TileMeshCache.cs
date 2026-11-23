@@ -4,24 +4,25 @@ using System.Diagnostics.CodeAnalysis;
 using System.Threading;
 using System.Threading.Tasks;
 using NativeMaps.Core.Mvt;
-using NativeMaps.Core.Pmtiles;
+using NativeMaps.Core.Sources;
 using NativeMaps.Core.Styles;
 using NativeMaps.Core.Tiles;
 
 namespace NativeMaps.Core.Meshes
 {
 	/// <summary>
-	/// Loads tiles from a PMTiles archive, builds their meshes in the background and keeps the most recently used ones.
+	/// Loads one source's tiles, builds their meshes for a style in the background and keeps the most recently used ones.
 	/// </summary>
 	/// <remarks>
 	/// A renderer asks <see cref="TryGet"/> for each visible tile every frame. A miss starts a load (only one per tile,
 	/// however often it is asked) and returns false; when the mesh is ready <see cref="TileLoaded"/> fires so the view can
-	/// draw again. A tile the archive does not have, or one that fails to decode, is stored as an empty mesh so it is not
-	/// fetched again and again; failures also raise <see cref="TileFailed"/>.
+	/// draw again. A tile the source does not have, or one that fails to decode, is stored as an empty mesh so it is not
+	/// fetched again and again; failures also raise <see cref="TileFailed"/>. A cache serves one style: when the style
+	/// changes, make a new cache.
 	/// </remarks>
 	public sealed class TileMeshCache
 	{
-		private readonly PmtilesArchive _archive;
+		private readonly ITileSource _source;
 		private readonly MapStyle _style;
 		private readonly int _capacity;
 		private readonly Lock _gate = new();
@@ -29,16 +30,26 @@ namespace NativeMaps.Core.Meshes
 		private readonly LinkedList<TileMesh> _newestFirst = new();
 		private readonly Dictionary<TileCoord, Task<TileMesh>> _loading = new();
 
-		public TileMeshCache(PmtilesArchive archive, MapStyle style, int capacity = 256)
+		/// <param name="source">Where the tiles come from.</param>
+		/// <param name="sourceName">The name the style's layers use for this source.</param>
+		/// <param name="style">The style to build meshes for.</param>
+		/// <param name="capacity">How many meshes to keep.</param>
+		public TileMeshCache(ITileSource source, string sourceName, MapStyle style, int capacity = 256)
 		{
-			ArgumentNullException.ThrowIfNull(archive);
+			ArgumentNullException.ThrowIfNull(source);
+			ArgumentNullException.ThrowIfNull(sourceName);
 			ArgumentNullException.ThrowIfNull(style);
 			if (capacity < 1)
 				throw new ArgumentOutOfRangeException(nameof(capacity));
-			_archive = archive;
+			_source = source;
+			SourceName = sourceName;
 			_style = style;
 			_capacity = capacity;
 		}
+
+		public ITileSource Source => _source;
+
+		public string SourceName { get; }
 
 		/// <summary>A tile's mesh is ready. Raised on a background thread.</summary>
 		public event EventHandler<TileCoord>? TileLoaded;
@@ -118,10 +129,10 @@ namespace NativeMaps.Core.Meshes
 			Exception? failure = null;
 			try
 			{
-				var bytes = await _archive.GetTileAsync(tile).ConfigureAwait(false);
+				var bytes = await _source.GetTileAsync(tile).ConfigureAwait(false);
 				mesh = bytes is null
 					? TileMesh.Empty(tile)
-					: new TileMeshBuilder(_style).Build(tile, MvtTile.Parse(bytes));
+					: new TileMeshBuilder(_style, SourceName).Build(tile, MvtTile.Parse(bytes));
 			}
 			catch (Exception exception)
 			{

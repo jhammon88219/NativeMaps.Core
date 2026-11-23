@@ -65,8 +65,8 @@ namespace NativeMaps.WinUI.Rendering
 		private readonly ID3D11DepthStencilState _insideSquare;
 		private readonly ID3D11RasterizerState _rasterizer;
 		private readonly int _sampleCount;
-		private readonly Dictionary<TileCoord, GpuTile> _gpuTiles = new();
-		private readonly List<FrameTile> _frameTiles = new();
+		private readonly Dictionary<(string Source, TileCoord Tile), GpuTile> _gpuTiles = new();
+		private readonly Dictionary<string, List<FrameTile>> _frameTiles = new();
 		private readonly HashSet<VisibleTile> _frameTileSet = new();
 		private readonly List<(VisibleTile, TileMesh)> _labelTiles = new();
 		private readonly ITextEngine _textEngine;
@@ -141,6 +141,9 @@ namespace NativeMaps.WinUI.Rendering
 				_device.CheckMultisampleQualityLevels(StencilFormat, 4) > 0 ? 4 : 1;
 		}
 
+		/// <summary>Drops cached text measurements, after a font is replaced.</summary>
+		public void ForgetShapedText() => _labelPlacer.ClearCache();
+
 		/// <summary>The swap chain to hand to the SwapChainPanel. Created on the first call.</summary>
 		public IDXGISwapChain1 GetSwapChain(int pixelWidth, int pixelHeight)
 		{
@@ -193,8 +196,11 @@ namespace NativeMaps.WinUI.Rendering
 			swapChain2.MatrixTransform = Matrix3x2.CreateScale(1f / scaleX, 1f / scaleY);
 		}
 
-		/// <summary>Draws one frame. Returns false if the GPU was lost (driver update, sleep) and the renderer must be recreated.</summary>
-		public bool Render(MapCamera camera, MapStyle style, TileMeshCache? tiles, int sourceMinZoom, int sourceMaxZoom)
+		/// <summary>
+		/// Draws one frame from <paramref name="sources"/> (one tile cache per named source, each built for
+		/// <paramref name="style"/>). Returns false if the GPU was lost (driver update, sleep) and the renderer must be recreated.
+		/// </summary>
+		public bool Render(MapCamera camera, MapStyle style, IReadOnlyList<TileMeshCache> sources)
 		{
 			if (_swapChain == null || _targetView == null || _target == null || _stencilView == null)
 				return true;
@@ -202,17 +208,16 @@ namespace NativeMaps.WinUI.Rendering
 
 			_context.OMSetRenderTargets(_targetView, _stencilView);
 			_context.ClearRenderTargetView(_targetView, BackgroundColor(style, camera.Zoom));
-			_context.ClearDepthStencilView(_stencilView, DepthStencilClearFlags.Stencil, 1, 0);
 
-			if (tiles != null)
-			{
-				CollectTiles(camera, tiles, sourceMinZoom, sourceMaxZoom);
-				SetCommonState();
-				ClaimTileSquares(camera);
-				DrawLayers(camera, style);
-				DrawLabels(camera, style);
-				TrimGpuTiles();
-			}
+			foreach (var list in _frameTiles.Values)
+				list.Clear();
+			foreach (var source in sources)
+				CollectTiles(camera, source);
+
+			SetCommonState();
+			DrawLayers(camera, style);
+			DrawLabels(camera, style);
+			TrimGpuTiles();
 
 			using (var backBuffer = _swapChain.GetBuffer<ID3D11Texture2D>(0))
 			{
@@ -335,19 +340,20 @@ namespace NativeMaps.WinUI.Rendering
 			return new Color4(0.9f, 0.9f, 0.9f, 1);
 		}
 
-		// Picks what to draw: every visible tile that is ready, and for each one still loading, its loaded children
-		// and nearest loaded parent as stand-ins. Asking the cache for a visible tile also starts loading it.
-		private void CollectTiles(MapCamera camera, TileMeshCache tiles, int sourceMinZoom, int sourceMaxZoom)
+		// Picks what to draw from one source: every visible tile that is ready, and for each one still loading, its
+		// loaded children and nearest loaded parent as stand-ins. Asking the cache for a visible tile also starts loading it.
+		private void CollectTiles(MapCamera camera, TileMeshCache tiles)
 		{
-			_frameTiles.Clear();
+			if (!_frameTiles.TryGetValue(tiles.SourceName, out var frameTiles))
+				_frameTiles[tiles.SourceName] = frameTiles = new List<FrameTile>();
 			_frameTileSet.Clear();
 
-			foreach (var visible in camera.GetVisibleTiles(sourceMinZoom, sourceMaxZoom))
+			foreach (var visible in camera.GetVisibleTiles(tiles.Source.MinZoom, tiles.Source.MaxZoom))
 			{
 				if (tiles.TryGet(visible.Tile, out var mesh))
 				{
 					// Added even when empty, so a blank tile still hides the parent behind it.
-					AddFrameTile(visible, mesh);
+					AddFrameTile(frameTiles, tiles.SourceName, visible, mesh);
 					continue;
 				}
 
@@ -359,7 +365,7 @@ namespace NativeMaps.WinUI.Rendering
 					{
 						var childTile = new TileCoord(tile.Z + 1, tile.X * 2 + (child & 1), tile.Y * 2 + (child >> 1));
 						if (tiles.TryPeek(childTile, out var childMesh))
-							AddFrameTile(visible with { Tile = childTile }, childMesh);
+							AddFrameTile(frameTiles, tiles.SourceName, visible with { Tile = childTile }, childMesh);
 					}
 				}
 
@@ -369,30 +375,30 @@ namespace NativeMaps.WinUI.Rendering
 					var parent = new TileCoord(tile.Z - up, tile.X >> up, tile.Y >> up);
 					if (tiles.TryPeek(parent, out var parentMesh))
 					{
-						AddFrameTile(visible with { Tile = parent }, parentMesh);
+						AddFrameTile(frameTiles, tiles.SourceName, visible with { Tile = parent }, parentMesh);
 						break;
 					}
 				}
 			}
 
 			// Coarse tiles first, so finer tiles get the higher stencil numbers and win where they overlap.
-			_frameTiles.Sort((a, b) => a.Visible.Tile.Z.CompareTo(b.Visible.Tile.Z));
-			for (var i = 0; i < _frameTiles.Count; i++)
-				_frameTiles[i] = _frameTiles[i] with { StencilNumber = (uint)(i + 1) };
+			frameTiles.Sort((a, b) => a.Visible.Tile.Z.CompareTo(b.Visible.Tile.Z));
+			for (var i = 0; i < frameTiles.Count; i++)
+				frameTiles[i] = frameTiles[i] with { StencilNumber = (uint)(i + 1) };
 		}
 
-		private void AddFrameTile(VisibleTile visible, TileMesh mesh)
+		private void AddFrameTile(List<FrameTile> frameTiles, string source, VisibleTile visible, TileMesh mesh)
 		{
-			if (_frameTiles.Count >= MaxFrameTiles || !_frameTileSet.Add(visible))
+			if (frameTiles.Count >= MaxFrameTiles || !_frameTileSet.Add(visible))
 				return;
-			if (!_gpuTiles.TryGetValue(visible.Tile, out var gpu) || !ReferenceEquals(gpu.Mesh, mesh))
+			if (!_gpuTiles.TryGetValue((source, visible.Tile), out var gpu) || !ReferenceEquals(gpu.Mesh, mesh))
 			{
 				gpu?.Dispose();
 				gpu = new GpuTile(_device, mesh);
-				_gpuTiles[visible.Tile] = gpu;
+				_gpuTiles[(source, visible.Tile)] = gpu;
 			}
 			gpu.LastUsedFrame = _frame;
-			_frameTiles.Add(new FrameTile(visible, gpu, 0));
+			frameTiles.Add(new FrameTile(visible, gpu, 0));
 		}
 
 		private void SetCommonState()
@@ -405,9 +411,11 @@ namespace NativeMaps.WinUI.Rendering
 			_context.PSSetShader(_colorShader);
 		}
 
-		// Writes each tile's number into the stencil over its square, without touching the colour.
-		private void ClaimTileSquares(MapCamera camera)
+		// Clears the stencil and writes each of one source's tiles' numbers into it over its square, without touching the
+		// colour. Tiles of different sources overlap completely, so each source claims the stencil afresh before its layers.
+		private void ClaimTileSquares(MapCamera camera, List<FrameTile> frameTiles)
 		{
+			_context.ClearDepthStencilView(_stencilView!, DepthStencilClearFlags.Stencil, 1, 0);
 			_context.OMSetBlendState(_noColor);
 			_context.VSSetShader(_fillShader);
 			_context.IASetInputLayout(_fillLayout);
@@ -415,7 +423,7 @@ namespace NativeMaps.WinUI.Rendering
 			_context.IASetIndexBuffer(_squareIndices, Format.R32_UInt, 0);
 
 			var constants = new DrawConstants();
-			foreach (var frameTile in _frameTiles)
+			foreach (var frameTile in frameTiles)
 			{
 				constants.TileToClip = camera.GetTileToClip(frameTile.Visible, TileMesh.Extent);
 				_context.UpdateSubresource(constants, _constants);
@@ -426,15 +434,24 @@ namespace NativeMaps.WinUI.Rendering
 
 		private void DrawLayers(MapCamera camera, MapStyle style)
 		{
-			_context.OMSetBlendState(_blend);
 			var zoom = camera.Zoom;
 			var constants = new DrawConstants();
+			string? claimedSource = null;
 
 			for (var styleIndex = 0; styleIndex < style.Layers.Count; styleIndex++)
 			{
 				var layer = style.Layers[styleIndex];
-				if (!layer.IsVisibleAt(zoom))
+				if (!layer.IsVisibleAt(zoom) || layer is not (FillStyleLayer or LineStyleLayer))
 					continue;
+				var source = ((SourceStyleLayer)layer).Source;
+				if (!_frameTiles.TryGetValue(source, out var frameTiles) || frameTiles.Count == 0)
+					continue;
+				if (source != claimedSource)
+				{
+					ClaimTileSquares(camera, frameTiles);
+					claimedSource = source;
+				}
+				_context.OMSetBlendState(_blend);
 
 				TileMeshDrawKind kind;
 				switch (layer)
@@ -459,7 +476,7 @@ namespace NativeMaps.WinUI.Rendering
 				if (constants.Color.W <= 0 || (kind == TileMeshDrawKind.Line && constants.HalfWidth <= 0))
 					continue;
 
-				foreach (var frameTile in _frameTiles)
+				foreach (var frameTile in frameTiles)
 				{
 					var gpu = frameTile.Gpu;
 					if (!TryFindDraw(gpu.Mesh, styleIndex, out var draw))
@@ -490,8 +507,11 @@ namespace NativeMaps.WinUI.Rendering
 		private void DrawLabels(MapCamera camera, MapStyle style)
 		{
 			_labelTiles.Clear();
-			foreach (var frameTile in _frameTiles)
-				_labelTiles.Add((frameTile.Visible, frameTile.Gpu.Mesh));
+			foreach (var frameTiles in _frameTiles.Values)
+			{
+				foreach (var frameTile in frameTiles)
+					_labelTiles.Add((frameTile.Visible, frameTile.Gpu.Mesh));
+			}
 			var labels = _labelPlacer.Place(camera, style, _labelTiles);
 			_textRenderer.Draw(_context, labels, _glyphAtlas, _textEngine, camera.ViewportWidth, camera.ViewportHeight, _pixelWidth / camera.ViewportWidth);
 		}
@@ -518,12 +538,12 @@ namespace NativeMaps.WinUI.Rendering
 		{
 			if (_gpuTiles.Count <= MaxGpuTiles)
 				return;
-			foreach (var (tile, gpu) in _gpuTiles.OrderBy(pair => pair.Value.LastUsedFrame).Take(_gpuTiles.Count - MaxGpuTiles).ToList())
+			foreach (var (key, gpu) in _gpuTiles.OrderBy(pair => pair.Value.LastUsedFrame).Take(_gpuTiles.Count - MaxGpuTiles).ToList())
 			{
 				if (gpu.LastUsedFrame == _frame)
 					break;
 				gpu.Dispose();
-				_gpuTiles.Remove(tile);
+				_gpuTiles.Remove(key);
 			}
 		}
 

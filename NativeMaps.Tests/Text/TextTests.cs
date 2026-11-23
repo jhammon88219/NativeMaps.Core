@@ -71,7 +71,7 @@ namespace NativeMaps.Tests.Text
 
 	public class GlyphAtlasTests
 	{
-		private static GlyphKey Glyph(char c) => new(LabelFont.Regular, c);
+		private static GlyphKey Glyph(char c) => new(LabelFonts.Default, c);
 
 		[Fact]
 		public void AddsAGlyphOnceAndReturnsTheSamePlaceAfterwards()

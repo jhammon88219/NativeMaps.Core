@@ -6,7 +6,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using NativeMaps.Core.Cameras;
 using NativeMaps.Core.Meshes;
-using NativeMaps.Core.Pmtiles;
+using NativeMaps.Core.Sources;
 using NativeMaps.Core.Styles;
 using NativeMaps.Core.Text;
 using NativeMaps.Core.Tiles;
@@ -18,14 +18,17 @@ using ISwapChainPanelNative = Vortice.WinUI.ISwapChainPanelNative;
 namespace NativeMaps.WinUI
 {
 	/// <summary>
-	/// A vector map drawn with Direct3D from a local PMTiles archive. Drag to pan; right-drag (or Ctrl+drag) to rotate
-	/// sideways and tilt up and down; scroll the mouse wheel to zoom smoothly toward the pointer. Call
-	/// <see cref="OpenAsync"/> with a Protomaps basemap file to show it.
+	/// A vector map drawn with Direct3D. Add one or more tile sources with <see cref="AddSource"/> under the names the
+	/// <see cref="MapStyle"/> uses, and position it with the camera properties (bindable, see MapView.Properties.cs).
+	/// Drag to pan; right-drag (or Ctrl+drag) to rotate sideways and tilt up and down; scroll the mouse wheel to zoom
+	/// smoothly toward the pointer.
 	/// </summary>
 	/// <remarks>
 	/// The map is drawn on demand: only when the view moves, resizes, a tile finishes loading, or a zoom is still
 	/// gliding, never on a fixed timer, so an idle map costs no GPU time. A request to draw waits for the next screen
 	/// refresh (CompositionTarget.Rendering), and many requests before then still draw once.
+	/// The view does not own its sources: an app that adds a source it opened (a PMTiles file, say) disposes it after
+	/// removing it or closing the view.
 	/// </remarks>
 	public sealed partial class MapView : UserControl
 	{
@@ -40,42 +43,76 @@ namespace NativeMaps.WinUI
 		private readonly DirectWriteTextEngine _textEngine = new();
 		private readonly GlyphAtlas _glyphAtlas = new();
 		private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
+		private readonly List<(string Name, ITileSource Source)> _sources = new();
+		private readonly List<TileMeshCache> _tileCaches = new();
+		private readonly Microsoft.UI.Dispatching.DispatcherQueue _dispatcher;
+		private readonly EventHandler<TileCoord> _onTileLoaded;
+		private readonly EventHandler<TileLoadFailedEventArgs> _onTileFailed;
 		private MapRenderer? _renderer;
-		private PmtilesArchive? _archive;
-		private TileMeshCache? _tiles;
 		private bool _renderQueued;
 		private TimeSpan _lastFrameTime;
 		private Windows.Foundation.Point? _dragFrom;
 		private bool _dragRotates;
+		private bool _syncingCameraProperties;
+		private CameraState _lastCameraState;
 
 		public MapView()
 		{
 			InitializeComponent();
+			_dispatcher = DispatcherQueue;
+			// Tiles finish loading on background threads; drawing must happen on the UI thread.
+			_onTileLoaded = (_, _) => _dispatcher.TryEnqueue(Invalidate);
+			_onTileFailed = (_, e) => TileFailed?.Invoke(this, e);
 		}
 
-		/// <summary>Where the map looks. Change it, then call <see cref="Invalidate"/>.</summary>
+		/// <summary>
+		/// The camera itself, for what the properties do not cover (such as <see cref="MapCamera.ZoomAround"/> or
+		/// converting between screen and map positions). After changing it directly, call <see cref="Invalidate"/>.
+		/// </summary>
 		public MapCamera Camera { get; } = new();
 
-		/// <summary>The look of the map. Takes effect for tiles loaded after it is set, so set it before <see cref="OpenAsync"/>.</summary>
-		public MapStyle MapStyle { get; set; } = ProtomapsStarterStyle.Light;
+		/// <summary>The sources added so far, by name.</summary>
+		public IReadOnlyList<(string Name, ITileSource Source)> Sources => _sources;
 
 		/// <summary>Raised when a tile cannot be read or decoded (it is left blank). Raised on a background thread.</summary>
 		public event EventHandler<TileLoadFailedEventArgs>? TileFailed;
 
-		/// <summary>Opens a PMTiles archive and moves the camera to the archive's own center and zoom.</summary>
-		public async Task OpenAsync(string path)
+		/// <summary>
+		/// Shows tiles from <paramref name="source"/> wherever the style's layers name <paramref name="name"/>. Adding a
+		/// name again replaces that source.
+		/// </summary>
+		public void AddSource(string name, ITileSource source)
 		{
-			var archive = await PmtilesArchive.OpenFileAsync(path);
-			_archive?.Dispose();
-			_archive = archive;
+			ArgumentException.ThrowIfNullOrWhiteSpace(name);
+			ArgumentNullException.ThrowIfNull(source);
+			RemoveSource(name);
+			_sources.Add((name, source));
+			RebuildTileCaches();
+			Invalidate();
+		}
 
-			_tiles = new TileMeshCache(archive, MapStyle);
-			_tiles.TileLoaded += (_, _) => DispatcherQueue.TryEnqueue(Invalidate);
-			_tiles.TileFailed += (_, e) => TileFailed?.Invoke(this, e);
+		/// <summary>Stops showing the source added as <paramref name="name"/>. Returns false if there was none.</summary>
+		public bool RemoveSource(string name)
+		{
+			var index = _sources.FindIndex(s => s.Name == name);
+			if (index < 0)
+				return false;
+			_sources.RemoveAt(index);
+			RebuildTileCaches();
+			Invalidate();
+			return true;
+		}
 
-			var header = archive.Header;
-			Camera.Center = new GeoPoint(header.CenterLongitude, header.CenterLatitude);
-			Camera.Zoom = header.CenterZoom;
+		/// <summary>
+		/// Makes a font file (TrueType or OpenType) available to label styles under <paramref name="name"/>, beside the
+		/// built-in Noto Sans faces (<see cref="LabelFonts"/>). Registering a name again replaces it.
+		/// </summary>
+		public void RegisterFont(string name, string path, int faceIndex = 0)
+		{
+			_textEngine.RegisterFont(name, path, faceIndex);
+			// Glyphs already drawn or measured under this name may belong to the old font.
+			_glyphAtlas.Clear();
+			_renderer?.ForgetShapedText();
 			Invalidate();
 		}
 
@@ -86,6 +123,24 @@ namespace NativeMaps.WinUI
 				return;
 			_renderQueued = true;
 			CompositionTarget.Rendering += OnRendering;
+		}
+
+		// One tile cache per source, each building meshes for the current style.
+		private void RebuildTileCaches()
+		{
+			foreach (var cache in _tileCaches)
+			{
+				cache.TileLoaded -= _onTileLoaded;
+				cache.TileFailed -= _onTileFailed;
+			}
+			_tileCaches.Clear();
+			foreach (var (name, source) in _sources)
+			{
+				var cache = new TileMeshCache(source, name, MapStyle);
+				cache.TileLoaded += _onTileLoaded;
+				cache.TileFailed += _onTileFailed;
+				_tileCaches.Add(cache);
+			}
 		}
 
 		private void OnRendering(object? sender, object e)
@@ -100,11 +155,11 @@ namespace NativeMaps.WinUI
 			if (_smoothZoom.IsActive && _smoothZoom.Step(Camera, Math.Min(seconds, 1.0 / 30)))
 				Invalidate();
 
+			SyncCameraProperties();
 			if (_renderer == null)
 				return;
 
-			var header = _archive?.Header;
-			var ok = _renderer.Render(Camera, MapStyle, _tiles, header?.MinZoom ?? 0, header?.MaxZoom ?? TileCoord.MaxZoom);
+			var ok = _renderer.Render(Camera, MapStyle, _tileCaches);
 			if (!ok)
 			{
 				// The GPU was reset (driver update, sleep, docking). Start again with a fresh device.

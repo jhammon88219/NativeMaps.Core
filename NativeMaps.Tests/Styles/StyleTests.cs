@@ -179,6 +179,13 @@ namespace NativeMaps.Tests.Styles
 		}
 
 		[Fact]
+		public void TheStarterStyleReadsFromTheSourceItIsGiven()
+		{
+			Assert.All(ProtomapsStarterStyle.Light.Layers.OfType<SourceStyleLayer>(), l => Assert.Equal(ProtomapsStarterStyle.SourceName, l.Source));
+			Assert.All(ProtomapsStarterStyle.Create("osm").Layers.OfType<SourceStyleLayer>(), l => Assert.Equal("osm", l.Source));
+		}
+
+		[Fact]
 		public void TheStarterStyleStartsWithABackgroundAndDrawsLandBeforeRoads()
 		{
 			var ids = ProtomapsStarterStyle.Light.Layers.Select(l => l.Id).ToList();

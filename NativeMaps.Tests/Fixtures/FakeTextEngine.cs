@@ -13,7 +13,7 @@ namespace NativeMaps.Tests.Fixtures
 
 		public int RasterizeCalls { get; private set; }
 
-		public ShapedText Shape(string text, LabelFont font)
+		public ShapedText Shape(string text, string font)
 		{
 			var glyphs = text.Select((c, i) => new ShapedGlyph(new GlyphKey(font, c), i * Advance)).ToArray();
 			return new ShapedText(glyphs, text.Length * Advance, 0.8f, 0.2f);

@@ -30,7 +30,7 @@ namespace NativeMaps.Core.Labels
 		private const int MaxCachedShapes = 8192;
 
 		private readonly ITextEngine _engine;
-		private readonly Dictionary<(string Text, LabelFont Font), ShapedText> _shapes = new();
+		private readonly Dictionary<(string Text, string Font), ShapedText> _shapes = new();
 		private readonly CollisionGrid _grid = new();
 		private readonly List<Candidate> _candidates = new();
 		private readonly List<PlacedLabel> _placed = new();
@@ -40,6 +40,9 @@ namespace NativeMaps.Core.Labels
 			ArgumentNullException.ThrowIfNull(engine);
 			_engine = engine;
 		}
+
+		/// <summary>Forgets cached text measurements; call it when a font changes.</summary>
+		public void ClearCache() => _shapes.Clear();
 
 		/// <summary>The labels to draw this frame, most important first.</summary>
 		public IReadOnlyList<PlacedLabel> Place(MapCamera camera, MapStyle style, IEnumerable<(VisibleTile Tile, TileMesh Mesh)> tiles)
@@ -119,7 +122,7 @@ namespace NativeMaps.Core.Labels
 			});
 		}
 
-		private ShapedText Shape(string text, LabelFont font)
+		private ShapedText Shape(string text, string font)
 		{
 			if (_shapes.TryGetValue((text, font), out var shaped))
 				return shaped;

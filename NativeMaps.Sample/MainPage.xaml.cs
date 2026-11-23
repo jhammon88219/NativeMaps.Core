@@ -1,5 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using NativeMaps.Core.Pmtiles;
+using NativeMaps.Core.Styles;
 
 namespace NativeMaps.Sample;
 
@@ -8,9 +10,12 @@ namespace NativeMaps.Sample;
 /// </summary>
 public sealed partial class MainPage : Page
 {
+    private PmtilesArchive? _archive;
+
     public MainPage()
     {
         InitializeComponent();
+        Unloaded += (_, _) => _archive?.Dispose();
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -24,12 +29,20 @@ public sealed partial class MainPage : Page
 
         try
         {
-            await MapView.OpenAsync(path);
+            _archive = await PmtilesArchive.OpenFileAsync(path);
         }
         catch (Exception exception)
         {
             ShowMessage($"Could not open {path}:\n{exception.Message}");
+            return;
         }
+
+        // The starter style reads from a source with this name; the camera starts where the file says its map is centred.
+        MapView.AddSource(ProtomapsStarterStyle.SourceName, _archive);
+        var header = _archive.Header;
+        MapView.CenterLatitude = header.CenterLatitude;
+        MapView.CenterLongitude = header.CenterLongitude;
+        MapView.Zoom = header.CenterZoom;
     }
 
     private void ShowMessage(string message)

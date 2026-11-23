@@ -10,8 +10,9 @@ using NativeMaps.Core.Tiles;
 namespace NativeMaps.Core.Meshes
 {
 	/// <summary>
-	/// Turns a decoded vector tile into a <see cref="TileMesh"/> for a given style: for each fill or line style layer, in
-	/// order, it picks the matching features, triangulates polygons and tessellates lines, and records the index range.
+	/// Turns a decoded vector tile from one source into a <see cref="TileMesh"/> for a given style: for each style layer
+	/// that reads from that source, in order, it picks the matching features, triangulates polygons, tessellates lines
+	/// and collects labels, and records the index ranges.
 	/// </summary>
 	/// <remarks>
 	/// Polygon rings come in the order the tile stores them: an outer ring (positive area), then its holes (negative),
@@ -21,16 +22,21 @@ namespace NativeMaps.Core.Meshes
 	public sealed class TileMeshBuilder
 	{
 		private readonly MapStyle _style;
+		private readonly string _source;
 		private readonly MvtGeometryBuffer _geometry = new();
 		private readonly LineTessellator _lineTessellator = new();
 		private readonly List<Vector2> _ring = new();
 		private readonly List<Vector2> _polygon = new();
 		private readonly List<int> _holeStarts = new();
 
-		public TileMeshBuilder(MapStyle style)
+		/// <param name="style">The style to build for.</param>
+		/// <param name="source">The name of the source the tiles come from; only style layers naming it are built.</param>
+		public TileMeshBuilder(MapStyle style, string source)
 		{
 			ArgumentNullException.ThrowIfNull(style);
+			ArgumentNullException.ThrowIfNull(source);
 			_style = style;
+			_source = source;
 		}
 
 		public TileMesh Build(TileCoord tile, MvtTile vectorTile)
@@ -45,7 +51,9 @@ namespace NativeMaps.Core.Meshes
 
 			for (var styleIndex = 0; styleIndex < _style.Layers.Count; styleIndex++)
 			{
-				switch (_style.Layers[styleIndex])
+				if (_style.Layers[styleIndex] is not SourceStyleLayer sourceLayer || sourceLayer.Source != _source)
+					continue;
+				switch (sourceLayer)
 				{
 					case SymbolStyleLayer symbol:
 					{

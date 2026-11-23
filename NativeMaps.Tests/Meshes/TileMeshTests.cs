@@ -3,6 +3,7 @@ using NativeMaps.Core.Meshes;
 using NativeMaps.Core.Mvt;
 using NativeMaps.Core.Pmtiles;
 using NativeMaps.Core.Pmtiles.RangeSources;
+using NativeMaps.Core.Sources;
 using NativeMaps.Core.Styles;
 using NativeMaps.Core.Styles.StyleLayers;
 using NativeMaps.Core.Tiles;
@@ -16,18 +17,38 @@ namespace NativeMaps.Tests.Meshes
 		private static readonly ColorRgba Blue = ColorRgba.FromHex("#00f");
 		private static readonly ColorRgba White = ColorRgba.FromHex("#fff");
 
+		private const string Basemap = "basemap";
+
 		private static readonly MapStyle Style = new("test",
 		[
 			new BackgroundStyleLayer("background", Blue),
-			new FillStyleLayer("water", "water", Blue),
-			new LineStyleLayer("highways", "roads", White, 2) { Filter = Is("kind", "highway") },
-			new LineStyleLayer("water_outline", "water", White, 1),
-			new FillStyleLayer("nothing_here", "buildings", White),
+			new FillStyleLayer("water", Basemap, "water", Blue),
+			new LineStyleLayer("highways", Basemap, "roads", White, 2) { Filter = Is("kind", "highway") },
+			new LineStyleLayer("water_outline", Basemap, "water", White, 1),
+			new FillStyleLayer("nothing_here", Basemap, "buildings", White),
 		]);
 
 		private static readonly TileCoord Tile = new(10, 246, 408);
 
-		private static TileMesh Build(byte[] tile) => new TileMeshBuilder(Style).Build(Tile, MvtTile.Parse(tile));
+		private static TileMesh Build(byte[] tile) => new TileMeshBuilder(Style, Basemap).Build(Tile, MvtTile.Parse(tile));
+
+		[Fact]
+		public void OnlyLayersOfTheTilesOwnSourceAreBuilt()
+		{
+			var tile = new MvtTileBuilder();
+			tile.Layer("water").Feature(MvtGeometryType.Polygon, GeometryCommands.Polygon(new[] { (0, 0), (10, 0), (10, 10), (0, 10) }));
+			var style = new MapStyle("two sources",
+			[
+				new FillStyleLayer("basemap_water", Basemap, "water", Blue),
+				new FillStyleLayer("overlay_water", "overlay", "water", White),
+			]);
+
+			var basemapMesh = new TileMeshBuilder(style, Basemap).Build(Tile, MvtTile.Parse(tile.Build()));
+			var overlayMesh = new TileMeshBuilder(style, "overlay").Build(Tile, MvtTile.Parse(tile.Build()));
+
+			Assert.Equal(0, Assert.Single(basemapMesh.Draws).StyleLayerIndex);
+			Assert.Equal(1, Assert.Single(overlayMesh.Draws).StyleLayerIndex);
+		}
 
 		[Fact]
 		public void DrawsFollowTheStyleOrder_AndSkipEmptyLayers()
@@ -122,10 +143,14 @@ namespace NativeMaps.Tests.Meshes
 
 	public class TileMeshCacheTests
 	{
+		private const string Source = "basemap";
+
 		private static readonly MapStyle Style = new("test",
 		[
-			new FillStyleLayer("water", "water", ColorRgba.FromHex("#00f")),
+			new FillStyleLayer("water", Source, "water", ColorRgba.FromHex("#00f")),
 		]);
+
+		private static TileMeshCache Cache(ITileSource source, int capacity = 256) => new(source, Source, Style, capacity);
 
 		private static byte[] WaterTile()
 		{
@@ -147,7 +172,7 @@ namespace NativeMaps.Tests.Meshes
 		{
 			var tile = new TileCoord(2, 1, 1);
 			using var archive = await Archive(tile);
-			var cache = new TileMeshCache(archive, Style);
+			var cache = Cache(archive);
 			var loaded = new TaskCompletionSource<TileCoord>();
 			cache.TileLoaded += (_, t) => loaded.TrySetResult(t);
 
@@ -159,11 +184,35 @@ namespace NativeMaps.Tests.Meshes
 		}
 
 		[Fact]
+		public async Task AnyTileSourceWorks_NotJustPmtiles()
+		{
+			var tile = new TileCoord(3, 2, 2);
+			var source = new DictionaryTileSource(new Dictionary<TileCoord, byte[]> { [tile] = WaterTile() });
+			var cache = Cache(source);
+
+			var mesh = await cache.GetAsync(tile);
+
+			Assert.Equal(6, mesh.FillIndices.Length);
+			Assert.True((await cache.GetAsync(new TileCoord(3, 0, 0))).IsEmpty);
+		}
+
+		// Tiles an app makes itself, straight from memory: the smallest possible ITileSource.
+		private sealed class DictionaryTileSource(Dictionary<TileCoord, byte[]> tiles) : ITileSource
+		{
+			public int MinZoom => 0;
+
+			public int MaxZoom => 14;
+
+			public ValueTask<byte[]?> GetTileAsync(TileCoord tile, CancellationToken cancellationToken = default) =>
+				ValueTask.FromResult(tiles.TryGetValue(tile, out var bytes) ? bytes : null);
+		}
+
+		[Fact]
 		public async Task PeekingNeverStartsALoad()
 		{
 			var tile = new TileCoord(2, 1, 1);
 			using var archive = await Archive(tile);
-			var cache = new TileMeshCache(archive, Style);
+			var cache = Cache(archive);
 			var loads = 0;
 			cache.TileLoaded += (_, _) => Interlocked.Increment(ref loads);
 
@@ -182,7 +231,7 @@ namespace NativeMaps.Tests.Meshes
 		{
 			var tile = new TileCoord(2, 1, 1);
 			using var archive = await Archive(tile);
-			var cache = new TileMeshCache(archive, Style);
+			var cache = Cache(archive);
 			var loads = 0;
 			cache.TileLoaded += (_, _) => Interlocked.Increment(ref loads);
 
@@ -196,7 +245,7 @@ namespace NativeMaps.Tests.Meshes
 		public async Task AMissingTileIsAnEmptyMesh()
 		{
 			using var archive = await Archive(new TileCoord(2, 1, 1));
-			var cache = new TileMeshCache(archive, Style);
+			var cache = Cache(archive);
 
 			var mesh = await cache.GetAsync(new TileCoord(5, 0, 0));
 
@@ -209,7 +258,7 @@ namespace NativeMaps.Tests.Meshes
 			var builder = new PmtilesArchiveBuilder();
 			builder.AddTile(1, 0, 0, [0xFF, 0xFF, 0xFF]);
 			using var archive = await PmtilesArchive.OpenAsync(new MemoryRangeSource(builder.Build()));
-			var cache = new TileMeshCache(archive, Style);
+			var cache = Cache(archive);
 			TileLoadFailedEventArgs? failure = null;
 			cache.TileFailed += (_, e) => failure = e;
 
@@ -227,7 +276,7 @@ namespace NativeMaps.Tests.Meshes
 			var b = new TileCoord(1, 1, 0);
 			var c = new TileCoord(1, 0, 1);
 			using var archive = await Archive(a, b, c);
-			var cache = new TileMeshCache(archive, Style, capacity: 2);
+			var cache = Cache(archive, capacity: 2);
 
 			await cache.GetAsync(a);
 			await cache.GetAsync(b);

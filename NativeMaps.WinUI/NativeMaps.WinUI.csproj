@@ -10,6 +10,32 @@
     <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
   </PropertyGroup>
 
+  <!-- Packed as a NuGet package for apps that take NativeMaps by version (Anvil keeps the .nupkg in its own repo).
+       Bump Version on EVERY pack that an app will take: NuGet caches a package by id + version, so a re-pack under the
+       same number is never picked up. Depends on the NativeMaps.Core package of the same version. -->
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+    <Authors>NativeMaps</Authors>
+    <Description>WinUI 3 map control for NativeMaps: draws vector tile maps with Direct3D 11.</Description>
+    <PackageReadmeFile>PACKAGE.md</PackageReadmeFile>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackCompiledXaml</TargetsForTfmSpecificContentInPackage>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="PACKAGE.md" Pack="true" PackagePath="\" />
+    <None Include="..\THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\" />
+    <!-- Copies the compiled XAML below into the consuming app (see the file's own note). -->
+    <None Include="build\NativeMaps.WinUI.targets" Pack="true" PackagePath="build\;buildTransitive\" />
+  </ItemGroup>
+
+  <!-- The compiled XAML (.xbf) is not packed by default, but a package-referencing app needs it: carried under xaml\ and
+       copied into the app by build\NativeMaps.WinUI.targets. -->
+  <Target Name="PackCompiledXaml">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="$(IntermediateOutputPath)*.xbf" PackagePath="xaml\NativeMaps.WinUI\" />
+    </ItemGroup>
+  </Target>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.2957" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.6.5" />
@@ -28,6 +54,6 @@
     <EmbeddedResource Include="Rendering\Shaders\*.hlsl" />
     <!-- Noto Sans, under the SIL Open Font License (Fonts\OFL.txt), shipped inside the DLL for labels. -->
     <EmbeddedResource Include="Fonts\*.ttf" />
-    <None Include="Fonts\OFL.txt" />
+    <None Include="Fonts\OFL.txt" Pack="true" PackagePath="\" />
   </ItemGroup>
 </Project>

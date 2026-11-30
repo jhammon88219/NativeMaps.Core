@@ -74,7 +74,11 @@ namespace NativeMaps.WinUI
 		/// <summary>The sources added so far, by name.</summary>
 		public IReadOnlyList<(string Name, ITileSource Source)> Sources => _sources;
 
-		/// <summary>Raised when a tile cannot be read or decoded (it is left blank). Raised on a background thread.</summary>
+		/// <summary>
+		/// Raised when a tile cannot be read or decoded. One the source failed to deliver is tried again after a wait
+		/// (<see cref="TileLoadFailedEventArgs.RetryAfter"/>); one that cannot be decoded is left blank. Raised on a
+		/// background thread.
+		/// </summary>
 		public event EventHandler<TileLoadFailedEventArgs>? TileFailed;
 
 		/// <summary>
@@ -131,6 +135,7 @@ namespace NativeMaps.WinUI
 			foreach (var cache in _tileCaches)
 			{
 				cache.TileLoaded -= _onTileLoaded;
+				cache.RetryDue -= _onTileLoaded;
 				cache.TileFailed -= _onTileFailed;
 			}
 			_tileCaches.Clear();
@@ -138,6 +143,8 @@ namespace NativeMaps.WinUI
 			{
 				var cache = new TileMeshCache(source, name, MapStyle);
 				cache.TileLoaded += _onTileLoaded;
+				// A failed tile's retry wait is over: drawing again asks for it, which fetches it.
+				cache.RetryDue += _onTileLoaded;
 				cache.TileFailed += _onTileFailed;
 				_tileCaches.Add(cache);
 			}

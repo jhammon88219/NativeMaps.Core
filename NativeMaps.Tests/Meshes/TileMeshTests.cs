@@ -267,6 +267,106 @@ namespace NativeMaps.Tests.Meshes
 			Assert.True(mesh.IsEmpty);
 			Assert.NotNull(failure);
 			Assert.IsType<InvalidDataException>(failure!.Exception);
+			Assert.Null(failure.RetryAfter); // the same bytes would fail again, so it is not retried
+			Assert.True(cache.TryPeek(new TileCoord(1, 0, 0), out _));
+		}
+
+		[Fact]
+		public async Task AFailedFetchIsNotKept_AndIsTriedAgainOnceTheWaitIsOver()
+		{
+			var tile = new TileCoord(2, 1, 1);
+			var source = new FlakySource(WaterTile(), failuresFirst: 1);
+			var clock = new ManualClock();
+			var cache = new TileMeshCache(source, Source, Style, timeProvider: clock);
+			TileLoadFailedEventArgs? failure = null;
+			cache.TileFailed += (_, e) => failure = e;
+			var retryDue = new TaskCompletionSource<TileCoord>(TaskCreationOptions.RunContinuationsAsynchronously);
+			cache.RetryDue += (_, t) => retryDue.TrySetResult(t);
+
+			Assert.True((await cache.GetAsync(tile)).IsEmpty);
+			Assert.IsType<HttpRequestException>(failure!.Exception);
+			Assert.Equal(TimeSpan.FromSeconds(1), failure.RetryAfter);
+			Assert.False(cache.TryPeek(tile, out _)); // nothing was stored
+
+			// Still waiting: asking again does not fetch.
+			Assert.False(cache.TryGet(tile, out _));
+			Assert.True((await cache.GetAsync(tile)).IsEmpty);
+			Assert.Equal(1, source.Calls);
+
+			clock.Advance(TimeSpan.FromSeconds(1));
+			Assert.Equal(tile, await retryDue.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+
+			var mesh = await cache.GetAsync(tile);
+			Assert.Equal(6, mesh.FillIndices.Length);
+			Assert.Equal(2, source.Calls);
+		}
+
+		[Fact]
+		public async Task TheWaitDoublesWithEachFailureInARow_UpToAMinute()
+		{
+			var tile = new TileCoord(2, 1, 1);
+			var source = new FlakySource(WaterTile(), failuresFirst: int.MaxValue);
+			var clock = new ManualClock();
+			var cache = new TileMeshCache(source, Source, Style, timeProvider: clock);
+			var waits = new List<double>();
+			cache.TileFailed += (_, e) => waits.Add(e.RetryAfter!.Value.TotalSeconds);
+
+			for (var i = 0; i < 9; i++)
+			{
+				await cache.GetAsync(tile);
+				clock.Advance(TimeSpan.FromSeconds(waits[^1]));
+			}
+
+			Assert.Equal([1, 2, 4, 8, 16, 32, 60, 60, 60], waits);
+		}
+
+		[Fact]
+		public async Task ASuccessStartsTheWaitOverAfterTheNextFailure()
+		{
+			var tile = new TileCoord(2, 1, 1);
+			var other = new TileCoord(2, 0, 0);
+			var source = new FlakySource(WaterTile(), failuresFirst: 2);
+			var clock = new ManualClock();
+			var cache = new TileMeshCache(source, Source, Style, capacity: 1, timeProvider: clock);
+			var waits = new List<double>();
+			cache.TileFailed += (_, e) => waits.Add(e.RetryAfter!.Value.TotalSeconds);
+
+			await cache.GetAsync(tile);                     // fails: 1 s
+			clock.Advance(TimeSpan.FromSeconds(1));
+			await cache.GetAsync(tile);                     // fails: 2 s
+			clock.Advance(TimeSpan.FromSeconds(2));
+			Assert.False((await cache.GetAsync(tile)).IsEmpty); // arrives
+			await cache.GetAsync(other);                    // pushes it out of the 1-mesh cache
+			source.FailNext(1);
+			await cache.GetAsync(tile);                     // fails again: back to 1 s
+
+			Assert.Equal([1, 2, 1], waits);
+		}
+
+		// Fails with a network error a set number of times, then serves the same tile bytes for every tile.
+		private sealed class FlakySource(byte[] tile, int failuresFirst) : ITileSource
+		{
+			private int _failuresLeft = failuresFirst;
+			private int _calls;
+
+			public int Calls => _calls;
+
+			public int MinZoom => 0;
+
+			public int MaxZoom => 14;
+
+			public void FailNext(int count) => _failuresLeft = count;
+
+			public ValueTask<byte[]?> GetTileAsync(TileCoord coord, CancellationToken cancellationToken = default)
+			{
+				Interlocked.Increment(ref _calls);
+				if (_failuresLeft > 0)
+				{
+					_failuresLeft--;
+					throw new HttpRequestException("offline");
+				}
+				return ValueTask.FromResult<byte[]?>(tile);
+			}
 		}
 
 		[Fact]

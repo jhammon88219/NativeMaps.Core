@@ -14,7 +14,7 @@
        Bump Version on EVERY pack that an app will take: NuGet caches a package by id + version, so a re-pack under the
        same number is never picked up. Depends on the NativeMaps.Core package of the same version. -->
   <PropertyGroup>
-    <Version>0.1.0</Version>
+    <Version>0.1.1</Version>
     <Authors>NativeMaps</Authors>
     <Description>WinUI 3 map control for NativeMaps: draws vector tile maps with Direct3D 11.</Description>
     <PackageReadmeFile>PACKAGE.md</PackageReadmeFile>
